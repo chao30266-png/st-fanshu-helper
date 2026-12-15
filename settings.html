@@ -1,7 +1,7 @@
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.1)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.2)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -72,15 +72,18 @@
                                 id="stsc_model"
                                 type="text"
                                 class="text_pole"
-                                list="stsc_model_datalist"
                                 placeholder="例如：deepseek-chat / gemini-2.5-flash"
                                 style="flex:1;"
                             />
-                            <datalist id="stsc_model_datalist"></datalist>
                             <button id="stsc_fetch_models" type="button" class="menu_button" style="width:auto;">
                                 拉取模型
                             </button>
                         </div>
+                        <select
+                            id="stsc_model_select"
+                            class="text_pole"
+                            style="display:none;margin-top:6px;"
+                        ></select>
                     </div>
                     <div class="stsc-settings-row">
                         <div class="stsc-settings-field" style="flex:1;min-width:110px;">

@@ -435,6 +435,32 @@ async function onLoreOrCharUpdated() {
    Settings Panel Wiring
    ========================================================================== */
 
+function populateModelSelect(models, currentModel) {
+    const select = document.getElementById('stsc_model_select');
+    if (!select) return;
+    const list = Array.isArray(models) ? models : [];
+    if (!list.length) {
+        select.style.display = 'none';
+        select.innerHTML = '';
+        return;
+    }
+
+    select.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = `— 点击选择已拉取的模型（共 ${list.length} 个）—`;
+    select.appendChild(placeholder);
+
+    for (const m of list) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        select.appendChild(opt);
+    }
+    select.value = list.includes(currentModel) ? currentModel : '';
+    select.style.display = '';
+}
+
 function populateProfileSelect(context, settings) {
     const select = document.getElementById('stsc_profile_id');
     if (!select) return;
@@ -483,6 +509,7 @@ function syncSettingsControlsFromState() {
     setValue('stsc_temperature', s.customApi.temperature);
     setValue('stsc_max_tokens', s.customApi.maxTokens);
 
+    populateModelSelect(s.customApi.cachedModels || [], s.customApi.model || '');
     populateProfileSelect(context, s);
 
     const customBlock = document.getElementById('stsc_custom_api_block');
@@ -619,23 +646,46 @@ async function mountSettingsPanel() {
         testResultEl.textContent = text;
     };
 
+    // Sync live input values from DOM before API calls (in case mobile keyboard hasn't blurred yet)
+    const flushCustomApiInputs = (s) => {
+        const baseEl = document.getElementById('stsc_base_url');
+        const keyEl = document.getElementById('stsc_api_key');
+        const modelEl = document.getElementById('stsc_model');
+        if (baseEl) s.customApi.baseUrl = baseEl.value.trim();
+        if (keyEl) s.customApi.apiKey = keyEl.value.trim();
+        if (modelEl) s.customApi.model = modelEl.value.trim();
+        persistSettings();
+    };
+
+    document.getElementById('stsc_model_select')?.addEventListener('change', (e) => {
+        const picked = e.target.value.trim();
+        if (!picked) return;
+        const s = getSettings();
+        s.customApi.model = picked;
+        const modelInput = document.getElementById('stsc_model');
+        if (modelInput) modelInput.value = picked;
+        persistSettings();
+        showTestMsg(true, `已选中副模型：${picked}`);
+    });
+
     document.getElementById('stsc_fetch_models')?.addEventListener('click', async () => {
         const s = getSettings();
+        flushCustomApiInputs(s);
         showTestMsg(true, '正在拉取模型列表...');
         try {
             const models = await fetchCustomModels(s.customApi);
-            const dl = document.getElementById('stsc_model_datalist');
-            if (dl) {
-                dl.innerHTML = models
-                    .map((m) => `<option value="${m.replace(/"/g, '&quot;')}"></option>`)
-                    .join('');
-            }
+            s.customApi.cachedModels = models.slice(0, 400);
             if (!s.customApi.model && models.length) {
                 s.customApi.model = models[0];
-                persistSettings();
-                syncSettingsControlsFromState();
             }
-            showTestMsg(true, `拉取成功，共获取 ${models.length} 个模型（可在输入框下拉选择）`);
+            persistSettings();
+            syncSettingsControlsFromState();
+            showTestMsg(
+                true,
+                models.length
+                    ? `拉取成功，共 ${models.length} 个模型，请点击输入框下方的下拉框选择`
+                    : '接口返回成功，但模型列表为空，请手动输入模型名',
+            );
         } catch (err) {
             showTestMsg(false, err?.message || '拉取模型失败');
         }
@@ -648,6 +698,7 @@ async function mountSettingsPanel() {
 
     document.getElementById('stsc_test_api')?.addEventListener('click', async () => {
         const s = getSettings();
+        if (s.apiMode !== 'profile') flushCustomApiInputs(s);
         showTestMsg(true, '正在测试副 API 连接...');
         try {
             const reply = await testSecondaryApiConnection(getContextSafe(), s);
