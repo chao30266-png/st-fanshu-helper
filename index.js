@@ -414,15 +414,15 @@ async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
             }
             if (curSnap.characters[charId]) {
                 curSnap.characters[charId].structuredProfile = profile;
-                // Keep aliases enriched from aggregated worldbook entries
-                const extraAliases = related.flatMap((e) => e.keys || []);
-                if (extraAliases.length) {
+                // Keep ONLY clean name aliases (never noisy location/trigger keys)
+                const cleanExtra = related.flatMap((e) => e.nameAliases || []);
+                if (cleanExtra.length) {
                     const merged = new Set([
                         ...(curSnap.characters[charId].aliases || []),
-                        ...extraAliases,
+                        ...cleanExtra,
                     ]);
                     merged.delete(curSnap.characters[charId].name);
-                    curSnap.characters[charId].aliases = Array.from(merged).slice(0, 12);
+                    curSnap.characters[charId].aliases = Array.from(merged).slice(0, 8);
                 }
             }
         });
@@ -717,7 +717,7 @@ const SETTINGS_PANEL_HTML = `
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.2.0)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.2.1)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">

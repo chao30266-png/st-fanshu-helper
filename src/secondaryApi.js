@@ -341,18 +341,19 @@ export function buildAnalysisMessages({
             };
         });
 
-    // Compact roster of other lorebook entries not locally hit (for nickname/title resolution)
+    // Compact roster of other lorebook entries not locally hit (up to 150 compact lines for reliable matching)
     const localHitIdSet = new Set((localHits || []).map((h) => h.id));
     const trackedIdSet = new Set(Object.keys(baseSnapshot?.characters || {}));
     const untrackedLoreRoster = (loreIndex?.entries || [])
         .filter((e) => !localHitIdSet.has(e.id) && !trackedIdSet.has(e.id))
-        .slice(0, 60)
-        .map((e) => ({
-            id: e.id,
-            name: e.name,
-            keys: (e.keys || []).slice(0, 4),
-            comment: e.comment ? truncateText(e.comment, 36) : '',
-        }));
+        .slice(0, 150)
+        .map((e) => {
+            const parts = [e.id, e.name];
+            if (e.comment && normalizeName(e.comment) !== normalizeName(e.name)) {
+                parts.push(truncateText(e.comment, 32));
+            }
+            return parts.join(' | ');
+        });
 
     const windowMsgs = buildConversationWindow(context, targetIndex, settings);
     const dialogueText = windowMsgs
@@ -392,16 +393,17 @@ ${userPersona ? `- User 设定摘要：${userPersona}` : ''}
 - 如无日程变化，schedule_ops 返回 []。
 
 ## 三、人物识别、动态建档与演化规则
-1. confirmed_present_ids：从 local_candidates、tracked_roster、untracked_lore_roster 中选出**最新楼层实际出场或被重点提及的真正「人物身份/人设档案」ID**。
-2. rejected_non_character_ids：从 local_candidates 中严格剔除**所有不属于「单个具体人物身份档案」的词条 ID**，包括：
+1. mentioned_characters（最重要！先从正文直接抓人）：仔细通读【最新楼层·重点分析】的正文与对话，列出本楼**实际出场、发言、互动或被重点提及的所有具体人物**（不含 User 本人，排除无名路人/服务员），每项填 { "name": "正文中的角色姓名或固定称呼", "matched_id": "若能在下方 local_candidates / tracked_roster / untracked_lore_roster 中找到对应人物词条 ID 则填该 ID，不确定则留空字符串" }。**切勿漏掉主要角色！**
+2. confirmed_present_ids：从 local_candidates、tracked_roster、untracked_lore_roster 中选出**最新楼层实际出场或被重点提及的真正「人物身份/人设档案」ID**。
+3. rejected_non_character_ids：从 local_candidates 中严格剔除**所有不属于「单个具体人物身份档案」的词条 ID**，包括：
    - 多人合集总表（如《重要角色表》《人物总览》《登场人物列表》《关系总表》——请勿把总表当成单个角色！）
    - 角色的附属分析/机制/攻略类词条（如《XXX的心理分析》《XXX内心独白》《XXX好感阶段》《XXX行为逻辑》《XXX台词示例》《XXX剧情事件》《XXX日记/回忆》——即便标题包含人名也不是人物简介，必须剔除！）
    - 地点、场景、建筑、组织规则、世界观总表、物品道具、文风规范、状态栏模板、思维链指令等。
-3. alias_matches：若最新楼层用简称/外号/头衔提到已知人物（local_candidates 未命中），输出 { "id", "matched_alias" }。
-4. new_characters：${settings?.allowAutoCreateNpc ? '若最新楼层（或作者注释）中出现不在已知列表里的**有姓名/固定称呼且有实质戏份或互动**的原创人物（排除一次性无名路人/服务员/路人甲），为其建档；否则返回 []。' : '当前已关闭自动建档，请始终返回 []。'}
-5. character_deltas：${settings?.trackCharacterChanges ? '仅当某人物在最新楼层发生了**明确且持久的变化**（外貌变化如剪发/留疤/换装特征、身份/职业/阵营变动、年龄增长、与User关系重大变化、重伤/失踪/被囚/死亡等状态变化、重要去向）时才输出增量字段；日常闲聊无实质变化请勿输出！仅填写发生变化的字段，未变化的字段省略。每条必须给 milestone 和原文 evidence。' : '当前已关闭变化追踪，请始终返回 []。'}
-6. merges：若某个 source:"dynamic" 的神秘/代号角色在最新楼层揭晓真实身份为某个已知角色，输出 { "from_id", "into_id", "alias_to_add", "evidence" }；否则返回 []。
-7. story_time：若最新楼层明确推进或交代了剧情内时间/日期（如“第4天 晚”、“周五 19:00”、“三年后秋”），输出更新后的简洁字符串，否则输出 null。
+4. alias_matches：若最新楼层用简称/外号/头衔提到已知人物（local_candidates 未命中），输出 { "id", "matched_alias" }。
+5. new_characters：${settings?.allowAutoCreateNpc ? '仅当 mentioned_characters 中有**确实不在任何已知世界书/列表里**、且有姓名/固定称呼和实质戏份的原创人物（排除一次性无名路人）时，为其建档；否则返回 []。' : '当前已关闭自动建档，请始终返回 []。'}
+6. character_deltas：${settings?.trackCharacterChanges ? '仅当某人物在最新楼层发生了**明确且持久的变化**（外貌变化如剪发/留疤/换装特征、身份/职业/阵营变动、年龄增长、与User关系重大变化、重伤/失踪/被囚/死亡等状态变化、重要去向）时才输出增量字段；日常闲聊无实质变化请勿输出！仅填写发生变化的字段，未变化的字段省略。每条必须给 milestone 和原文 evidence。' : '当前已关闭变化追踪，请始终返回 []。'}
+7. merges：若某个 source:"dynamic" 的神秘/代号角色在最新楼层揭晓真实身份为某个已知角色，输出 { "from_id", "into_id", "alias_to_add", "evidence" }；否则返回 []。
+8. story_time：若最新楼层明确推进或交代了剧情内时间/日期（如“第4天 晚”、“周五 19:00”、“三年后秋”），输出更新后的简洁字符串，否则输出 null。
 
 ## 四、输出 JSON 结构（严格遵守键名）
 {
@@ -421,6 +423,7 @@ ${userPersona ? `- User 设定摘要：${userPersona}` : ''}
       "evidence": "原文短句依据"
     }
   ],
+  "mentioned_characters": [{ "name": "角色姓名", "matched_id": "" }],
   "confirmed_present_ids": [],
   "rejected_non_character_ids": [],
   "alias_matches": [{ "id": "", "matched_alias": "" }],
@@ -686,6 +689,25 @@ export function applyAnalysisResult({
 
     for (const id of Array.isArray(parsed?.confirmed_present_ids) ? parsed.confirmed_present_ids : []) {
         registerIdPresent(String(id || '').trim());
+    }
+
+    // Text-first mentioned_characters resolution against the FULL loreIndex (catches main chars even if missed locally!)
+    for (const mc of Array.isArray(parsed?.mentioned_characters) ? parsed.mentioned_characters : []) {
+        const mcName = typeof mc === 'string' ? mc.trim() : String(mc?.name || '').trim();
+        const mcId = typeof mc === 'object' ? String(mc?.matched_id || '').trim() : '';
+        let resolvedId = '';
+        if (mcId && (loreIndex?.byId?.[mcId] || snap.characters[mcId])) {
+            resolvedId = mcId;
+        } else if (mcName) {
+            resolvedId = findCharacterIdByName(mcName, snap.characters, loreIndex) || '';
+        }
+        if (resolvedId) {
+            registerIdPresent(resolvedId);
+            const rec = snap.characters[resolvedId];
+            if (rec && mcName && normalizeName(mcName) !== normalizeName(rec.name)) {
+                rec.aliases = Array.from(new Set([...(rec.aliases || []), mcName]));
+            }
+        }
     }
 
     // Keep local hits that weren't rejected as non-characters

@@ -47,6 +47,16 @@ export const PROFILE_SECTION_LABELS = Object.freeze({
     relationships: '🕸️ 人物关系',
 });
 
+// Previous built-in default exclude filters (auto-migrated to the surgical default so existing users get the fix)
+const LEGACY_EXCLUDE_FILTERS = new Set([
+    '(?:规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|System|Rule|Style|Prompt|MVU|Format|Template)',
+    '(?:心理分析|心理描写|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|好感|阶段|攻略|事件|剧情|支线|触发|结局|台词|语录|对话示例|说话方式|口癖|日记|回忆|规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|指南|手册|注意事项|世界观|地图|地点|建筑|场景|总表|百科|物品|道具|技能|立绘|生图|画风|CG|NSFW|R18|System|Rule|Style|Prompt|MVU|Format|Template|Analysis|Psychology|Guide|Stage|Event)',
+    '(?:重要角色表?|角色总?表|角色总览|角色列表|人物总?表|人物总览|人物列表|登场人物|关系总?表|心理分析|心理描写|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|好感|阶段|攻略|事件|剧情|支线|触发|结局|台词|语录|对话示例|说话方式|口癖|日记|回忆|规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|指南|手册|注意事项|世界观|地图|地点|建筑|场景|总表|百科|物品|道具|技能|立绘|生图|画风|CG|NSFW|R18|System|Rule|Style|Prompt|MVU|Format|Template|Analysis|Psychology|Guide|Stage|Event|Roster)',
+]);
+
+export const DEFAULT_LORE_EXCLUDE_FILTER =
+    '(?:心理分析|心理描写|内心独白|行为逻辑|行为模式|思维链|性格分析|角色分析|人物分析|好感阶段|行为锁|状态栏|变量|模板|系统提示|系统指令|提示词|文风|语言规范|写作规范|输出要求|输出格式|重要角色表|角色总表|角色表|人物总表|人物表|人物总览|人物列表|登场人物列表|关系总表|时间建筑总表|世界观总表|生图|画风|立绘提示词|NSFW|R18|MVU|COT|System Prompt|Writing Rule|Status Bar)';
+
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
     autoAnalyze: true,
@@ -59,7 +69,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
         apiKey: '',
         model: '',
         temperature: 0.2,
-        maxTokens: 1800,
+        maxTokens: 2000,
         timeoutMs: 45000,
     },
     profileId: '',
@@ -83,8 +93,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     spoilerPatterns:
         '(?:<secret>[\\s\\S]*?<\\/secret>|<hidden>[\\s\\S]*?<\\/hidden>|(?:\\[隐藏[^\\]]*\\]|【隐藏[^】]*】)[^\\n]*(?:\\n(?!(?:\\[|【|#)).*)*)',
     loreIncludeFilter: '',
-    loreExcludeFilter:
-        '(?:重要角色表?|角色总?表|角色总览|角色列表|人物总?表|人物总览|人物列表|登场人物|关系总?表|心理分析|心理描写|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|好感|阶段|攻略|事件|剧情|支线|触发|结局|台词|语录|对话示例|说话方式|口癖|日记|回忆|规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|指南|手册|注意事项|世界观|地图|地点|建筑|场景|总表|百科|物品|道具|技能|立绘|生图|画风|CG|NSFW|R18|System|Rule|Style|Prompt|MVU|Format|Template|Analysis|Psychology|Guide|Stage|Event|Roster)',
+    loreExcludeFilter: DEFAULT_LORE_EXCLUDE_FILTER,
 
     // Optional main prompt injection (OFF by default -> 0 main API tokens)
     injectScheduleToMain: false,
@@ -95,13 +104,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 /**
- * Deep merge defaults with saved settings safely.
+ * Deep merge defaults with saved settings safely (auto-migrating legacy overly-broad defaults).
  * @param {object} saved
  * @returns {object}
  */
 export function mergeSettings(saved) {
     const src = saved && typeof saved === 'object' ? saved : {};
-    return {
+    const merged = {
         ...DEFAULT_SETTINGS,
         ...src,
         customApi: {
@@ -114,4 +123,8 @@ export function mergeSettings(saved) {
                 : {}),
         },
     };
+    if (typeof merged.loreExcludeFilter === 'string' && LEGACY_EXCLUDE_FILTERS.has(merged.loreExcludeFilter)) {
+        merged.loreExcludeFilter = DEFAULT_LORE_EXCLUDE_FILTER;
+    }
+    return merged;
 }

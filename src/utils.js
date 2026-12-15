@@ -196,37 +196,109 @@ export function isValidMatchKeyword(kw) {
 }
 
 /**
- * Clean a lorebook comment/title into a readable display name (e.g. "02_核心女主A_橘栞" -> "橘栞" or "核心女主A_橘栞").
- * Keeps original comment separately.
- * @param {string} comment
- * @param {string[]} keys
+ * Extract an explicit character name from the top of a lorebook entry's content
+ * (e.g. "姓名：陈默", "全名：橘 栞", "<character_profile name="橘栞">").
+ * @param {string} content
  * @returns {string}
  */
-export function deriveDisplayName(comment, keys = []) {
+export function extractNameFromContent(content) {
+    if (!content || typeof content !== 'string') return '';
+    const head = content.slice(0, 700);
+
+    // <character_profile name="橘栞"> or <character name="陈默">
+    const xmlMatch = head.match(/<(?:character_profile|character|npc|profile)\b[^>]*\bname\s*=\s*["']([^"']{2,18})["']/i);
+    if (xmlMatch?.[1]) {
+        return xmlMatch[1].trim().replace(/\s+/g, '');
+    }
+
+    // Explicit name field: 姓名 / 全名 / 名字 / 本名 / Name
+    const fieldMatch = head.match(/(?:^|\n)\s*(?:[\-\*•]\s*)?(?:\*\*)?(?:全名|姓名|本名|名字|角色名|人物名|Name)(?:\*\*)?\s*[:：]\s*([^\n，,；;（(【\[/｜|]{2,20})/i);
+    if (fieldMatch?.[1]) {
+        const cleaned = fieldMatch[1].replace(/\*\*/g, '').trim();
+        // Compact CJK spaced names like "橘 栞" -> "橘栞"
+        if (/^[\u4e00-\u9fff\s]{2,10}$/.test(cleaned)) {
+            return cleaned.replace(/\s+/g, '');
+        }
+        return cleaned;
+    }
+
+    return '';
+}
+
+/**
+ * Clean a lorebook comment/title into a readable display character name.
+ * Handles common Chinese ST naming patterns:
+ * - "02_核心女主A_橘栞" -> "橘栞"
+ * - "重要角色-陈默（刑警）" -> "陈默"
+ * - "女主1：林清婉_详细设定" -> "林清婉"
+ * - "【配角】周明远 - 背景" -> "周明远"
+ * @param {string} comment
+ * @param {string[]} keys
+ * @param {string} [content]
+ * @returns {string}
+ */
+export function deriveDisplayName(comment, keys = [], content = '') {
     const cleanComment = (comment || '').trim();
     const cleanKeys = (Array.isArray(keys) ? keys : [])
         .map((k) => String(k || '').trim())
         .filter((k) => k && !k.startsWith('/'));
 
-    // If first primary key looks like a concise personal name (2-12 chars), prefer it if comment looks prefixed/long
-    if (cleanKeys.length > 0) {
-        const firstKey = cleanKeys[0];
-        if (!cleanComment) return firstKey;
-        if (cleanComment.length > 14 && firstKey.length >= 2 && firstKey.length <= 16) {
-            return firstKey;
+    // 1. Check explicit name from content first when comment is long/structured
+    const contentName = extractNameFromContent(content);
+
+    // 2. Clean structured prefixes/suffixes from comment
+    let stripped = cleanComment
+        // Strip leading numbering: "01_", "02.", "1-"
+        .replace(/^(?:\d+[._\-\s]+)+/, '')
+        // Strip bracketed role tags: "[重要角色]", "【核心女主A】", "(配角)"
+        .replace(/^(?:[\[【(（][^\]】)）]{1,16}[\]】)）]\s*[-_：:·\s]*)+/, '')
+        // Strip text role prefixes: "核心女主A_", "重要角色-", "主要角色_", "可攻略女主1：", "NPC-"
+        .replace(
+            /^(?:核心|主要|重要|可攻略|主线|支线|隐藏|原创)?(?:女主|男主|主角|配角|反派|角色|人物|NPC|Char)[A-Za-z0-9一二三四五六七八九十]*\s*[-_：:·\s]+/i,
+            '',
+        )
+        // Strip trailing parenthetical notes: "（刑警）", "(背景)"
+        .replace(/\s*[（(][^）)]{1,20}[）)]\s*$/, '')
+        // Strip trailing section suffixes: "_人设", "-身世背景", "的设定", "档案"
+        .replace(
+            /\s*[-_·\s]*(?:详细)?(?:人设|设定|档案|资料|简介|介绍|身世|背景|经历|关系|人际关系|人物卡|基础信息)+$/,
+            '',
+        )
+        .trim();
+
+    // If stripped still contains an underscore/dash separator with a short trailing name (e.g. "青梅_橘栞")
+    const splitTail = stripped.match(/^.{2,14}[_\-—·]\s*([\u4e00-\u9fffA-Za-z·]{2,10})$/);
+    if (splitTail && contentName && normalizeName(splitTail[1]) === normalizeName(contentName)) {
+        stripped = splitTail[1];
+    } else if (splitTail && cleanKeys.some((k) => normalizeName(k) === normalizeName(splitTail[1]))) {
+        stripped = splitTail[1];
+    }
+
+    // Prefer explicit contentName if it appears inside the comment or keys (ultra-reliable!)
+    if (contentName) {
+        const normContent = normalizeName(contentName);
+        if (
+            !stripped ||
+            normalizeName(cleanComment).includes(normContent) ||
+            cleanKeys.some((k) => normalizeName(k) === normContent)
+        ) {
+            return contentName;
         }
     }
 
-    if (!cleanComment) return '未命名词条';
+    // If stripped is still long/complex, check if one of the keys appears verbatim inside comment
+    if (stripped.length > 10 && cleanKeys.length) {
+        const normComment = normalizeName(cleanComment);
+        const keyInComment = cleanKeys.find(
+            (k) => k.length >= 2 && k.length <= 12 && normComment.includes(normalizeName(k)),
+        );
+        if (keyInComment) return keyInComment;
+    }
 
-    // Strip common author prefixes like "[NPC]", "【人物】", "角色-", "01_"
-    const stripped = cleanComment
-        .replace(/^(?:[\[【(（]\s*(?:npc|角色|人物|女主|男主|配角|反派|人物卡|档案)\s*[\]】)）]\s*)/i, '')
-        .replace(/^(?:\d+[._\-\s]+)/, '')
-        .replace(/^(?:npc|角色|人物)\s*[:：\-_]\s*/i, '')
-        .trim();
-
-    return stripped || cleanComment;
+    if (stripped) return stripped;
+    if (contentName) return contentName;
+    if (cleanKeys.length) return cleanKeys[0];
+    return cleanComment || '未命名词条';
 }
 
 /**

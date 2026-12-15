@@ -1,5 +1,6 @@
 import {
     deriveDisplayName,
+    extractNameFromContent,
     isValidMatchKeyword,
     normalizeName,
     safeCompileRegex,
@@ -155,18 +156,66 @@ async function loadBookSafely(context, wiMod, bookName) {
 
 /**
  * Matches multi-character roster/summary table entries (e.g. "重要角色表", "人物总览")
- * so they don't hijack or replace a character's real detailed lorebook entries.
+ * Strictly requires a table/list/summary noun so "重要角色-张三" is NEVER falsely excluded!
  */
 const ROSTER_TABLE_TITLE_RE =
-    /(?:重要角色表?|角色总?表|角色总览|角色列表|人物总?表|人物总览|人物列表|登场人物|全员(?:简介|介绍|列表|档案)|关系总?表|NPC(?:列表|总览|总表|汇总)|Roster|Character\s*List|Cast\s*List)/i;
+    /(?:重要角色表|角色总?表|角色总览|角色列表|角色一览|人物总?表|人物总览|人物列表|人物一览|人物名录|登场人物(?:表|列表|总览|一览)|全员(?:简介|介绍|列表|档案|总览)|关系总?表|NPC(?:列表|总览|总表|汇总)|Roster|Character\s*List|Cast\s*List)/i;
 
 /**
- * Built-in smart heuristic for filtering out non-character lorebook entries
- * (psychology analyses, affection stages, writing rules, scenes, locations, CG guides, etc.)
- * even when their title contains a character's name (e.g. "xxx的心理分析").
+ * Surgical built-in filter for obvious non-character system/analysis/guide entries
+ * (e.g. "xxx的心理分析", "文风规范", "状态栏模板").
+ * Deliberately avoids broad words like "主线/攻略/阶段/路线/说明/重要角色" that often appear in real main-character titles!
  */
 const SMART_NON_CHAR_TITLE_RE =
-    /(?:心理分析|心理描写|心理状态|心理活动|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|行动逻辑|性格分析|角色分析|人物分析|分析报告|深度剖析|好感|阶段|攻略|路线|结局|支线|主线|事件|剧情|触发|条件|判定|数值|属性|状态栏|变量|模板|系统|规则|指令|提示词|规范|文风|语言规范|写作|输出要求|指南|手册|注意事项|禁止|格式|台词|语录|对话示例|说话方式|口癖|声线|称呼规范|日记|聊天记录|世界观|时代背景|历史年表|年表|时间线|地图|地点|场所|建筑|设施|场景|地理|总表|百科|目录|索引|说明|注释|备忘|物品|道具|装备|技能|魔法|立绘|生图|画风|衣柜|穿搭|CG|NSFW|R18|COT|MVU|EJS|System|Rule|Style|Prompt|Format|Template|Analysis|Psychology|Guide|Stage|Event|Trigger|Affection|Dialogue|Location|Worldview)/i;
+    /(?:心理分析|心理描写|心理状态|心理活动|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|行动逻辑|性格分析|角色分析|人物分析|分析报告|深度剖析|好感阶段|阶段锁|攻略指南|数值判定|触发条件|状态栏|变量|模板|系统提示|系统指令|提示词|写作规范|语言规范|文风|输出要求|输出格式|格式规范|注意事项|禁止事项|台词示例|对话示例|说话规范|称呼规范|世界观总表|世界地图|时间建筑总表|建筑总表|地点总表|物品总表|道具列表|技能列表|立绘提示词|生图|画风|NSFW|R18|COT|MVU|EJS|System\s*Prompt|Writing\s*Rule|Style\s*Guide|Status\s*Bar|Psychology|Analysis)/i;
+
+/**
+ * Heuristic for obviously non-person location/place/generic trigger keys that ST authors
+ * frequently add to character lorebooks (e.g. "2年A组", "柑橘坡道", "隔壁", "县城").
+ * Kept out of character aliases and strict cross-entry matching to avoid bizarre wrong matches.
+ */
+const NON_PERSON_KEY_RE =
+    /(?:学校|高中|初中|大学|学院|班级|教室|宿舍|公寓|小区|住宅|老宅|医院|诊所|警察局|公安局|派出所|公司|集团|企业|餐厅|咖啡|酒吧|商店|超市|商场|公园|广场|街道|坡道|神社|寺庙|教堂|车站|站前|地铁|机场|码头|海边|海滨|图书馆|办公室|房间|卧室|厨房|阳台|走廊|天台|地下室|森林|山谷|村庄|小镇|县城|城市|隔壁|对面|家里|家中|便当|手机|电脑|地图|天气|台风|祭典|烟花|制服|校服|组$|班$|室$|馆$|店$|站$|楼$|区$|路$|街$|镇$|村$|市$|省$|国$)/;
+
+function isLikelyLocationOrCommonKey(kw) {
+    const t = String(kw || '').trim();
+    if (!t) return true;
+    if (/^\d/.test(t)) return true; // e.g. "2年A组", "101室"
+    return NON_PERSON_KEY_RE.test(t);
+}
+
+/**
+ * Determine whether a worldbook key is likely a real name/alias of the character
+ * rather than a triggering location/item/concept keyword.
+ * @param {string} key
+ * @param {string} primaryName
+ * @returns {boolean}
+ */
+function isLikelyNameAlias(key, primaryName) {
+    const k = String(key || '').trim();
+    if (!isValidMatchKeyword(k)) return false;
+    if (k.startsWith('/') || k.length > 14) return false;
+    if (isLikelyLocationOrCommonKey(k)) return false;
+
+    const normK = normalizeName(k);
+    const normP = normalizeName(primaryName);
+    if (!normK || normK === normP) return false;
+
+    // Shares at least one CJK character with primaryName (e.g. "周明远" <-> "老周" / "周局长" / "明远")
+    if (normP) {
+        const cjkChars = normP.match(/[\u4e00-\u9fff]/g) || [];
+        if (cjkChars.some((ch) => normK.includes(ch))) {
+            return true;
+        }
+    }
+
+    // Short English/Latin name alias
+    if (/^[a-zA-Z][a-zA-Z\s'-]{2,14}$/.test(k)) {
+        return true;
+    }
+
+    return false;
+}
 
 /**
  * Detect whether an entry is a multi-person roster summary table.
@@ -265,17 +314,26 @@ function normalizeLoreEntry(
         return null;
     }
 
-    const displayName = deriveDisplayName(comment, keys);
-    const matchKeywords = Array.from(
+    const contentName = extractNameFromContent(content);
+    const displayName = deriveDisplayName(comment, keys, content);
+
+    // True character names (clean derived name + explicit content name + name-like aliases only)
+    const nameAliases = keys.filter((k) => isLikelyNameAlias(k, displayName));
+    const primaryNames = Array.from(
         new Set(
-            [displayName, ...keys, ...secondaryKeys]
+            [displayName, contentName, ...nameAliases]
                 .map((k) => String(k || '').trim())
                 .filter((k) => !k.startsWith('/') && isValidMatchKeyword(k)),
         ),
     );
+    primaryNames.sort((a, b) => b.length - a.length);
 
-    // Sort longest first so longer full names take precedence
-    matchKeywords.sort((a, b) => b.length - a.length);
+    // Local scan keywords: strictly prefer primaryNames; only fall back to non-location keys if primaryNames is empty
+    const scanKeywords = primaryNames.length
+        ? primaryNames
+        : keys
+              .filter((k) => !k.startsWith('/') && isValidMatchKeyword(k) && !isLikelyLocationOrCommonKey(k))
+              .sort((a, b) => b.length - a.length);
 
     return {
         id: `wb:${bookName}:${uid}`,
@@ -284,10 +342,13 @@ function normalizeLoreEntry(
         origin,
         source: 'worldbook',
         name: displayName,
+        contentName,
         comment,
         keys,
         secondaryKeys,
-        matchKeywords,
+        nameAliases,
+        primaryNames,
+        matchKeywords: scanKeywords,
         content,
         constant: Boolean(rawEntry.constant),
     };
@@ -342,7 +403,11 @@ export async function buildLoreIndex(context, settings) {
         if (!content) continue;
 
         const id = `card:${ch.avatar || chName}`;
-        const keywords = [chName].filter(isValidMatchKeyword);
+        const contentName = extractNameFromContent(content);
+        const cardLooksLikeWorld = isLikelyLocationOrCommonKey(chName);
+        const cardPrimaryNames = cardLooksLikeWorld
+            ? []
+            : Array.from(new Set([chName, contentName].filter(isValidMatchKeyword)));
         pushEntry({
             id,
             uid: ch.avatar || chName,
@@ -350,10 +415,13 @@ export async function buildLoreIndex(context, settings) {
             origin: 'card',
             source: 'card',
             name: chName,
+            contentName,
             comment: `${chName}（角色卡主设定）`,
-            keys: [chName],
+            keys: cardPrimaryNames,
             secondaryKeys: [],
-            matchKeywords: keywords,
+            nameAliases: [],
+            primaryNames: cardPrimaryNames,
+            matchKeywords: cardPrimaryNames,
             content,
             constant: true,
         });
@@ -514,17 +582,19 @@ export function scanTextLocally(cleanText, loreIndex, existingCharacters = {}, i
 }
 
 /**
- * Find an existing character ID (in snapshot or loreIndex) matching a given name or alias.
+ * Resolve a character name/title mentioned in story prose (e.g. "橘栞", "周局长", "老陈")
+ * to its best matching entry in loreIndex (searches ALL indexed entries without truncation).
  * @param {string} targetName
  * @param {Record<string, object>} snapshotChars
  * @param {object} loreIndex
  * @returns {string|null}
  */
 export function findCharacterIdByName(targetName, snapshotChars = {}, loreIndex = null) {
-    const norm = normalizeName(targetName);
+    const cleanTarget = String(targetName || '').trim();
+    const norm = normalizeName(cleanTarget);
     if (!norm) return null;
 
-    // 1. Exact name match in snapshot characters
+    // 1. Exact match in already tracked snapshot characters (name or real aliases)
     for (const [id, rec] of Object.entries(snapshotChars || {})) {
         if (normalizeName(rec.name) === norm) return id;
         for (const a of rec.aliases || []) {
@@ -532,11 +602,39 @@ export function findCharacterIdByName(targetName, snapshotChars = {}, loreIndex 
         }
     }
 
-    // 2. Exact match in loreIndex
-    for (const entry of loreIndex?.entries || []) {
+    const entries = loreIndex?.entries || [];
+
+    // 2. Exact match on entry clean name / contentName / primaryNames
+    for (const entry of entries) {
         if (normalizeName(entry.name) === norm) return entry.id;
-        for (const kw of entry.matchKeywords || []) {
-            if (normalizeName(kw) === norm) return entry.id;
+        if (entry.contentName && normalizeName(entry.contentName) === norm) return entry.id;
+        for (const pn of entry.primaryNames || []) {
+            if (normalizeName(pn) === norm) return entry.id;
+        }
+    }
+
+    // 3. Exact match on entry raw keys (only if targetName is >= 2 chars and not a place noun)
+    if (norm.length >= 2 && !isLikelyLocationOrCommonKey(cleanTarget)) {
+        for (const entry of entries) {
+            if (entry.source === 'card' && isLikelyLocationOrCommonKey(entry.name)) continue;
+            for (const k of entry.keys || []) {
+                if (normalizeName(k) === norm) return entry.id;
+            }
+        }
+    }
+
+    // 4. Entry comment contains targetName cleanly (e.g. "橘栞" inside "02_核心女主A_橘栞")
+    if (norm.length >= 2 && !isLikelyLocationOrCommonKey(cleanTarget)) {
+        const commentMatches = entries.filter(
+            (e) => e.comment && normalizeName(e.comment).includes(norm),
+        );
+        if (commentMatches.length === 1) {
+            return commentMatches[0].id;
+        }
+        if (commentMatches.length > 1) {
+            // Prefer shortest comment / primary profile entry
+            commentMatches.sort((a, b) => (a.comment?.length || 999) - (b.comment?.length || 999));
+            return commentMatches[0].id;
         }
     }
 
@@ -544,9 +642,9 @@ export function findCharacterIdByName(targetName, snapshotChars = {}, loreIndex 
 }
 
 /**
- * Find ALL worldbook/card entries that describe a given character (primary profile + separate
- * background/history/relationship entries), excluding roster tables & system/analysis entries.
- * Works for worldbook characters, card characters, AND dynamic characters whose name matches lore.
+ * Find ALL worldbook/card entries that strictly describe a given character (primary profile + separate
+ * background/history/relationship entries), excluding roster tables & unrelated entries.
+ * NEVER matches solely on noisy trigger keys or location aliases!
  *
  * @param {object} rec - character record (from snapshot or loreEntry)
  * @param {object} loreIndex
@@ -555,52 +653,51 @@ export function findCharacterIdByName(targetName, snapshotChars = {}, loreIndex 
 export function findAllLoreEntriesForCharacter(rec, loreIndex) {
     if (!rec || !loreIndex?.entries?.length) return [];
 
-    const names = Array.from(
-        new Set(
-            [rec.name, ...(rec.aliases || [])]
-                .map((n) => String(n || '').trim())
-                .filter((n) => n.length >= 2),
-        ),
+    const primaryNorm = normalizeName(rec.name);
+    // Keep only true name aliases (filter out any legacy noisy location/common-noun keys from old snapshots!)
+    const strictAliases = (rec.aliases || []).filter((a) => {
+        const clean = String(a || '').trim();
+        if (clean.length < 2) return false;
+        if (isLikelyLocationOrCommonKey(clean)) return false;
+        return true;
+    });
+    const strictNames = Array.from(
+        new Set([rec.name, ...strictAliases].map((n) => String(n || '').trim()).filter((n) => n.length >= 2)),
     );
-    const normNames = new Set(names.map((n) => normalizeName(n)).filter(Boolean));
+    const strictNormSet = new Set(strictNames.map((n) => normalizeName(n)).filter(Boolean));
+
     const scored = [];
     const seen = new Set();
 
     for (const entry of loreIndex.entries) {
         if (!entry || seen.has(entry.id)) continue;
         if (isRosterSummaryEntry(entry.comment, entry.content)) continue;
+        // Don't attach a scenario/world card (like "县城") onto an individual character unless it's that card itself
+        if (entry.source === 'card' && entry.id !== rec.id && isLikelyLocationOrCommonKey(entry.name)) {
+            continue;
+        }
 
         let score = 0;
         if (entry.id === rec.id) {
             score = 100;
         } else {
             const entryNormName = normalizeName(entry.name);
+            const entryNormContentName = normalizeName(entry.contentName || '');
             const entryNormComment = normalizeName(entry.comment || '');
-            const entryKeysNorm = (entry.keys || []).map((k) => normalizeName(k)).filter(Boolean);
 
-            // Exact character name match on entry display name
-            if (entryNormName && normNames.has(entryNormName)) {
+            // 1. Content's explicit "姓名/全名" field matches this character's primary name
+            if (entryNormContentName && primaryNorm && entryNormContentName === primaryNorm) {
+                score = Math.max(score, 95);
+            }
+
+            // 2. Entry's derived display name matches character's primary name or confirmed alias
+            if (entryNormName && strictNormSet.has(entryNormName)) {
                 score = Math.max(score, 90);
             }
 
-            // Entry title/comment explicitly mentions the character (e.g. "橘栞_身世背景", "沈墨-人际关系")
-            if (entryNormComment) {
-                for (const nn of normNames) {
-                    if (nn.length >= 2 && entryNormComment.includes(nn)) {
-                        score = Math.max(score, 80);
-                        break;
-                    }
-                }
-            }
-
-            // Entry primary keys directly include this character's name (and not a huge multi-char dump)
-            if (score === 0 && entryKeysNorm.length > 0 && entryKeysNorm.length <= 12) {
-                for (const kn of entryKeysNorm) {
-                    if (normNames.has(kn)) {
-                        score = Math.max(score, 65);
-                        break;
-                    }
-                }
+            // 3. Entry's comment/title explicitly contains the character's primary name (e.g. "陈默-身世背景")
+            if (score === 0 && primaryNorm && primaryNorm.length >= 2 && entryNormComment.includes(primaryNorm)) {
+                score = Math.max(score, 80);
             }
         }
 
@@ -620,6 +717,7 @@ export function findAllLoreEntriesForCharacter(rec, loreIndex) {
 
 /**
  * Ensure a character entry from loreIndex exists inside snapshot.characters and mark it present.
+ * Stores ONLY clean name aliases (never noisy location/trigger keys!).
  * @param {object} snapshot
  * @param {object} loreEntry
  * @param {number} floorIndex
@@ -628,13 +726,15 @@ export function touchLoreCharacterInSnapshot(snapshot, loreEntry, floorIndex) {
     if (!snapshot || !loreEntry) return;
     snapshot.characters = snapshot.characters || {};
     let rec = snapshot.characters[loreEntry.id];
+    const cleanAliases = Array.isArray(loreEntry.nameAliases)
+        ? loreEntry.nameAliases.slice()
+        : (loreEntry.keys || []).filter((k) => isLikelyNameAlias(k, loreEntry.name));
+
     if (!rec) {
         rec = {
             id: loreEntry.id,
             name: loreEntry.name,
-            aliases: (loreEntry.keys || []).filter(
-                (k) => normalizeName(k) !== normalizeName(loreEntry.name),
-            ),
+            aliases: cleanAliases,
             source: loreEntry.source || 'worldbook',
             sourceMeta: {
                 bookName: loreEntry.bookName,
@@ -660,7 +760,14 @@ export function touchLoreCharacterInSnapshot(snapshot, loreEntry, floorIndex) {
     } else {
         rec.lastSeenFloor = Math.max(rec.lastSeenFloor ?? -1, floorIndex);
         rec.seenCount = (rec.seenCount || 0) + 1;
-        // Refresh metadata in case lorebook comment updated
+        // Refresh display name & scrub legacy noisy location aliases
+        rec.name = loreEntry.name || rec.name;
+        rec.aliases = Array.from(
+            new Set([
+                ...(rec.aliases || []).filter((a) => !isLikelyLocationOrCommonKey(a)),
+                ...cleanAliases,
+            ]),
+        ).filter((a) => normalizeName(a) !== normalizeName(rec.name));
         rec.sourceMeta = {
             bookName: loreEntry.bookName,
             uid: loreEntry.uid,
