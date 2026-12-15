@@ -30,9 +30,16 @@
     --stsc-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
     pointer-events: none;
-    z-index: 9990;
+    z-index: 25000;
     font-family: var(--stsc-font);
     font-size: 13px;
     line-height: 1.5;
@@ -74,12 +81,12 @@
     position: fixed;
     top: 42%;
     transform: translateY(-50%);
-    width: 24px;
-    height: 70px;
+    width: 28px;
+    height: 74px;
     padding: 0;
     margin: 0;
     border: 1px solid var(--stsc-border-strong);
-    background: rgba(22, 26, 36, 0.84);
+    background: rgba(22, 26, 36, 0.88);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     color: var(--stsc-text);
@@ -91,18 +98,24 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    transition: background 0.18s ease, width 0.18s ease, right 0.24s cubic-bezier(0.22, 1, 0.36, 1), left 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+    transition: background 0.18s ease, opacity 0.2s ease, transform 0.2s ease;
     user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
     touch-action: none;
-    opacity: 0.78;
+    opacity: 0.88;
 }
 
-#stsc-root .stsc-handle:hover,
-#stsc-root.stsc-open .stsc-handle {
+#stsc-root .stsc-handle:hover {
     opacity: 1;
-    background: rgba(32, 38, 54, 0.96);
-    width: 28px;
+    background: rgba(32, 38, 54, 0.98);
+}
+
+/* Hide edge arrow cleanly while drawer is open so it never jumps across mobile screens */
+#stsc-root.stsc-open .stsc-handle {
+    opacity: 0;
+    pointer-events: none;
 }
 
 /* Docked RIGHT */
@@ -113,20 +126,12 @@
     border-radius: 10px 0 0 10px;
 }
 
-#stsc-root[data-dock="right"].stsc-open .stsc-handle {
-    right: min(var(--stsc-drawer-width), 92vw);
-}
-
 /* Docked LEFT */
 #stsc-root[data-dock="left"] .stsc-handle {
     left: 0;
     right: auto;
     border-left: none;
     border-radius: 0 10px 10px 0;
-}
-
-#stsc-root[data-dock="left"].stsc-open .stsc-handle {
-    left: min(var(--stsc-drawer-width), 92vw);
 }
 
 #stsc-root .stsc-handle-arrow {
@@ -137,16 +142,8 @@
     color: var(--stsc-accent);
 }
 
-#stsc-root[data-dock="right"].stsc-open .stsc-handle-arrow {
-    transform: rotate(180deg);
-}
-
 #stsc-root[data-dock="left"] .stsc-handle-arrow {
     transform: rotate(180deg);
-}
-
-#stsc-root[data-dock="left"].stsc-open .stsc-handle-arrow {
-    transform: rotate(0deg);
 }
 
 #stsc-root .stsc-handle-badge {
@@ -195,20 +192,22 @@
    ========================================================================== */
 #stsc-root .stsc-drawer {
     position: fixed;
-    top: 8px;
-    bottom: 8px;
-    width: min(var(--stsc-drawer-width), 92vw);
+    top: max(8px, env(safe-area-inset-top));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: min(var(--stsc-drawer-width), 90vw);
     background: var(--stsc-bg);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border: 1px solid var(--stsc-border);
     box-shadow: var(--stsc-shadow);
     z-index: 3;
-    pointer-events: auto;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, visibility 0.24s ease;
 }
 
 #stsc-root[data-dock="right"] .stsc-drawer {
@@ -216,7 +215,7 @@
     left: auto;
     border-right: none;
     border-radius: 14px 0 0 14px;
-    transform: translateX(104%);
+    transform: translate3d(104%, 0, 0);
 }
 
 #stsc-root[data-dock="left"] .stsc-drawer {
@@ -224,11 +223,15 @@
     right: auto;
     border-left: none;
     border-radius: 0 14px 14px 0;
-    transform: translateX(-104%);
+    transform: translate3d(-104%, 0, 0);
 }
 
-#stsc-root.stsc-open .stsc-drawer {
-    transform: translateX(0);
+#stsc-root[data-dock="right"].stsc-open .stsc-drawer,
+#stsc-root[data-dock="left"].stsc-open .stsc-drawer {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
 }
 
 /* Header */
@@ -1156,14 +1159,8 @@
 
 @media (max-width: 600px) {
     #stsc-root .stsc-drawer {
-        top: 4px;
-        bottom: 4px;
-        width: min(370px, 90vw);
-    }
-    #stsc-root[data-dock="right"].stsc-open .stsc-handle {
-        right: min(370px, 90vw);
-    }
-    #stsc-root[data-dock="left"].stsc-open .stsc-handle {
-        left: min(370px, 90vw);
+        top: max(6px, env(safe-area-inset-top));
+        bottom: max(6px, env(safe-area-inset-bottom));
+        width: min(370px, 88vw);
     }
 }

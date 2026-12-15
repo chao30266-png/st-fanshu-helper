@@ -47,6 +47,7 @@ export class CompanionUI {
         this.ignoredIds = [];
 
         this.toastTimer = null;
+        this.openedAt = 0;
     }
 
     mount(settings) {
@@ -71,7 +72,7 @@ export class CompanionUI {
                 </span>
                 <span class="stsc-handle-badge stsc-badge-empty">0</span>
             </button>
-            <aside class="stsc-drawer" aria-label="番薯小助手面板">
+            <div class="stsc-drawer" role="dialog" aria-label="番薯小助手面板">
                 <div class="stsc-header">
                     <div class="stsc-header-left">
                         <span class="stsc-title">🍠 番薯小助手</span>
@@ -121,7 +122,7 @@ export class CompanionUI {
                 <div class="stsc-body" data-role="body"></div>
                 <div class="stsc-footer" data-role="footer"></div>
                 <div data-role="modal-slot"></div>
-            </aside>
+            </div>
         `;
 
         document.body.appendChild(root);
@@ -143,6 +144,7 @@ export class CompanionUI {
         let moved = false;
         let startY = 0;
         let startTopPx = 0;
+        let suppressClickUntil = 0;
 
         handle.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -157,13 +159,13 @@ export class CompanionUI {
         handle.addEventListener('pointermove', (e) => {
             if (!dragging) return;
             const dy = e.clientY - startY;
-            if (!moved && Math.abs(dy) < 6) return;
+            if (!moved && Math.abs(dy) < 8) return;
             moved = true;
             const pct = this.clampPercent(((startTopPx + dy) / window.innerHeight) * 100);
             handle.style.top = `${pct}%`;
         });
 
-        const finish = (e) => {
+        handle.addEventListener('pointerup', (e) => {
             if (!dragging) return;
             dragging = false;
             try {
@@ -172,16 +174,30 @@ export class CompanionUI {
                 // ignore
             }
             if (moved) {
+                suppressClickUntil = Date.now() + 350;
                 const rect = handle.getBoundingClientRect();
                 const pct = this.clampPercent(((rect.top + rect.height / 2) / window.innerHeight) * 100);
                 this.cb.onHandleMoved?.(Math.round(pct));
-            } else {
-                this.toggleOpen();
             }
-        };
+        });
 
-        handle.addEventListener('pointerup', finish);
-        handle.addEventListener('pointercancel', finish);
+        handle.addEventListener('pointercancel', (e) => {
+            dragging = false;
+            moved = false;
+            try {
+                handle.releasePointerCapture?.(e.pointerId);
+            } catch {
+                // ignore
+            }
+        });
+
+        // Use native click for opening so mobile Safari never fires a ghost click onto the backdrop
+        handle.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (Date.now() < suppressClickUntil) return;
+            this.toggleOpen();
+        });
     }
 
     bindDrawerEvents() {
@@ -210,6 +226,9 @@ export class CompanionUI {
 
             switch (action) {
                 case 'close-drawer':
+                    if (target.classList.contains('stsc-backdrop') && Date.now() - this.openedAt < 350) {
+                        break;
+                    }
                     this.setOpen(false);
                     break;
                 case 'reanalyze':
@@ -317,6 +336,9 @@ export class CompanionUI {
     setOpen(open) {
         this.isOpen = Boolean(open);
         if (!this.root) return;
+        if (this.isOpen) {
+            this.openedAt = Date.now();
+        }
         this.root.classList.toggle('stsc-open', this.isOpen);
         if (this.isOpen) {
             this.hasUnread = false;
