@@ -1,7 +1,7 @@
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.0.3)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -10,7 +10,7 @@
                 <div class="stsc-settings-subtitle">基础开关（完全零侵入正文）</div>
                 <label class="checkbox_label" for="stsc_enabled">
                     <input id="stsc_enabled" type="checkbox" />
-                    <span>启用插件与贴边悬浮小箭头</span>
+                    <span>启用插件与 🍠 悬浮球</span>
                 </label>
                 <label class="checkbox_label" for="stsc_auto_local_scan">
                     <input id="stsc_auto_local_scan" type="checkbox" />
@@ -52,7 +52,7 @@
                             placeholder="例如：https://api.deepseek.com/v1 或中转地址"
                         />
                         <div class="stsc-settings-hint">
-                            支持自动补全 /v1/chat/completions；如浏览器提示 CORS 跨域，请改用下方“酒馆连接配置 Profile”模式。
+                            支持自动补全 /v1/chat/completions；如浏览器提示 CORS 跨域，请改用“酒馆连接配置 Profile”模式。
                         </div>
                     </div>
                     <div class="stsc-settings-field">
@@ -118,27 +118,26 @@
                 <div id="stsc_test_result" class="stsc-test-result"></div>
             </div>
 
-            <!-- UI & Dock settings -->
+            <!-- Floating Window Settings -->
             <div class="stsc-settings-group">
-                <div class="stsc-settings-subtitle">贴边悬浮窗设置</div>
-                <div class="stsc-settings-row">
-                    <div class="stsc-settings-field" style="flex:1;min-width:120px;">
-                        <label for="stsc_dock_side">小箭头停靠位置</label>
-                        <select id="stsc_dock_side" class="text_pole">
-                            <option value="right">屏幕右侧边缘</option>
-                            <option value="left">屏幕左侧边缘</option>
-                        </select>
-                    </div>
-                    <div class="stsc-settings-field" style="flex:1;min-width:120px;">
-                        <label for="stsc_drawer_width">抽屉宽度（px）</label>
-                        <input id="stsc_drawer_width" type="number" min="300" max="620" step="10" class="text_pole" />
-                    </div>
+                <div class="stsc-settings-subtitle">小悬浮窗设置</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_window_width">小悬浮窗最大宽度（px，手机端自动适配屏幕宽度）</label>
+                    <input id="stsc_window_width" type="number" min="320" max="640" step="10" class="text_pole" />
                 </div>
                 <label class="checkbox_label" for="stsc_show_badge">
                     <input id="stsc_show_badge" type="checkbox" />
-                    <span>在小箭头上显示待办日程/出场人数数字角标</span>
+                    <span>在 🍠 悬浮球上显示待办日程/出场人数角标</span>
                 </label>
-                <div class="stsc-settings-hint">提示：按住贴边小箭头上下拖动，可自由调整其垂直停靠高度。</div>
+                <div class="stsc-settings-row">
+                    <button id="stsc_btn_open_window" type="button" class="menu_button" style="width:auto;">
+                        打开小悬浮窗
+                    </button>
+                    <button id="stsc_btn_reset_fab" type="button" class="menu_button" style="width:auto;">
+                        重置悬浮球位置
+                    </button>
+                </div>
+                <div class="stsc-settings-hint">提示：按住 🍠 悬浮球可自由拖动到屏幕任意位置，轻点即可打开/关闭小悬浮窗。</div>
             </div>
 
             <!-- Scan & Filter Rules -->
@@ -189,9 +188,6 @@
                 </button>
                 <button id="stsc_btn_refresh_lore" type="button" class="menu_button" style="width:auto;">
                     刷新世界书索引
-                </button>
-                <button id="stsc_btn_open_drawer" type="button" class="menu_button" style="width:auto;">
-                    打开悬浮窗
                 </button>
                 <button id="stsc_btn_clear_chat" type="button" class="menu_button" style="width:auto;">
                     清空本聊天快照

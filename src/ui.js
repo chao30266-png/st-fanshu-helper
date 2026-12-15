@@ -14,17 +14,16 @@ import {
 } from './utils.js';
 
 /**
- * Isolated Edge-Docked Arrow Handle & Floating Drawer UI Controller.
- * Mounts only into #stsc-root on document.body (never mutates chat messages).
+ * Clean Floating Trigger Ball + Centered Floating Window UI (小悬浮窗).
+ * Zero edge-docking complexity, native CSS Grid scrolling for iOS Safari & Desktop.
  */
 export class CompanionUI {
-    /**
-     * @param {object} callbacks
-     */
     constructor(callbacks) {
         this.cb = callbacks;
         this.root = null;
         this.isOpen = false;
+        this.openedAt = 0;
+
         this.activeTab = 'characters'; // 'characters' | 'schedules'
         this.charFilter = 'default'; // 'default' | 'evolved' | 'all_lore' | 'ignored'
         this.scheduleFilter = 'active'; // 'active' | 'done' | 'cancelled' | 'all'
@@ -37,9 +36,9 @@ export class CompanionUI {
         this.hasUnread = false;
         this.isAnalyzing = false;
         this.statusText = '就绪';
-        this.statusKind = 'idle'; // 'idle' | 'loading' | 'ok' | 'error'
-        this.banner = null; // { kind: 'warn'|'error', text: string }
-        this.modalState = null; // { type: 'edit_schedule'|'add_schedule'|'edit_char'|'add_char'|'merge_char'|'edit_time', data }
+        this.statusKind = 'idle';
+        this.banner = null;
+        this.modalState = null;
 
         this.snapshot = null;
         this.loreIndex = null;
@@ -47,152 +46,173 @@ export class CompanionUI {
         this.ignoredIds = [];
 
         this.toastTimer = null;
-        this.openedAt = 0;
+        this.onResizeBound = () => this.positionFab();
     }
 
     mount(settings) {
         this.settings = settings;
-        let existing = document.getElementById('stsc-root');
-        if (existing) existing.remove();
+        document.getElementById('stsc-root')?.remove();
 
         const root = document.createElement('div');
         root.id = 'stsc-root';
-        root.dataset.dock = settings.dockSide === 'left' ? 'left' : 'right';
-        root.style.setProperty('--stsc-drawer-width', `${settings.drawerWidth || 390}px`);
+        root.style.setProperty('--stsc-win-width', `${settings.windowWidth || 410}px`);
         if (!settings.enabled) root.classList.add('stsc-hidden');
 
         root.innerHTML = `
-            <div class="stsc-backdrop" data-action="close-drawer"></div>
-            <button type="button" class="stsc-handle" title="点击展开/收起番薯小助手（可上下拖动位置）">
-                <span class="stsc-handle-dot"></span>
-                <span class="stsc-handle-arrow">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="15 18 9 12 15 6"></polyline>
-                    </svg>
-                </span>
-                <span class="stsc-handle-badge stsc-badge-empty">0</span>
+            <button type="button" class="stsc-fab" aria-label="打开番薯小助手" title="点击打开番薯小助手（可拖动位置）">
+                <span class="stsc-fab-icon">🍠</span>
+                <span class="stsc-fab-badge is-empty">0</span>
+                <span class="stsc-fab-dot"></span>
             </button>
-            <div class="stsc-drawer" role="dialog" aria-label="番薯小助手面板">
-                <div class="stsc-header">
-                    <div class="stsc-header-left">
-                        <span class="stsc-title">🍠 番薯小助手</span>
-                        <span class="stsc-status-pill" data-role="status-pill">就绪</span>
+            <div class="stsc-win-overlay" data-role="overlay">
+                <div class="stsc-win" role="dialog" aria-label="番薯小助手悬浮窗">
+                    <div class="stsc-header">
+                        <div class="stsc-header-left">
+                            <span class="stsc-title">🍠 番薯小助手</span>
+                            <span class="stsc-status-pill" data-role="status-pill">就绪</span>
+                        </div>
+                        <div class="stsc-header-actions">
+                            <button type="button" class="stsc-icon-btn" data-action="reanalyze" title="重新扫描并调用副API分析本楼">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                    <polyline points="23 4 23 10 17 10"></polyline>
+                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                                </svg>
+                            </button>
+                            <button type="button" class="stsc-icon-btn" data-action="open-settings" title="打开插件设置">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                </svg>
+                            </button>
+                            <button type="button" class="stsc-icon-btn" data-action="close-window" title="关闭">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                                </svg>
+                            </button>
+                        </div>
                     </div>
-                    <div class="stsc-header-actions">
-                        <button type="button" class="stsc-icon-btn" data-action="reanalyze" title="重新扫描并调用副API分析本楼">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="23 4 23 10 17 10"></polyline>
-                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                            </svg>
+                    <div class="stsc-tabs">
+                        <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
+                            <span>人物速查</span>
+                            <span class="stsc-tab-count" data-role="char-count">0</span>
                         </button>
-                        <button type="button" class="stsc-icon-btn" data-action="toggle-dock" title="切换左侧/右侧停靠">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <polyline points="17 1 21 5 17 9"></polyline>
-                                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                                <polyline points="7 23 3 19 7 15"></polyline>
-                                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-                            </svg>
-                        </button>
-                        <button type="button" class="stsc-icon-btn" data-action="open-settings" title="打开插件设置">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="3"></circle>
-                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                            </svg>
-                        </button>
-                        <button type="button" class="stsc-icon-btn" data-action="close-drawer" title="收起">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                            </svg>
+                        <button type="button" class="stsc-tab-btn" data-tab="schedules">
+                            <span>User 日程</span>
+                            <span class="stsc-tab-count" data-role="sch-count">0</span>
                         </button>
                     </div>
+                    <div class="stsc-banner-slot" data-role="banner-slot"></div>
+                    <div class="stsc-toolbar" data-role="toolbar"></div>
+                    <div class="stsc-win-body" data-role="body"></div>
+                    <div class="stsc-footer" data-role="footer"></div>
+                    <div data-role="modal-slot"></div>
                 </div>
-                <div class="stsc-tabs">
-                    <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
-                        <span>人物速查</span>
-                        <span class="stsc-tab-count" data-role="char-count">0</span>
-                    </button>
-                    <button type="button" class="stsc-tab-btn" data-tab="schedules">
-                        <span>User 日程</span>
-                        <span class="stsc-tab-count" data-role="sch-count">0</span>
-                    </button>
-                </div>
-                <div data-role="banner-slot"></div>
-                <div class="stsc-toolbar" data-role="toolbar"></div>
-                <div class="stsc-body" data-role="body"></div>
-                <div class="stsc-footer" data-role="footer"></div>
-                <div data-role="modal-slot"></div>
             </div>
         `;
 
         document.body.appendChild(root);
         this.root = root;
 
-        const handle = root.querySelector('.stsc-handle');
-        handle.style.top = `${this.clampPercent(settings.handleTopPercent ?? 42)}%`;
+        this.positionFab();
+        window.addEventListener('resize', this.onResizeBound);
 
-        this.bindHandleDrag(handle);
-        this.bindDrawerEvents();
+        const fab = root.querySelector('.stsc-fab');
+        this.bindFab(fab);
+        this.bindWindowEvents();
     }
 
-    clampPercent(p) {
-        return Math.max(12, Math.min(85, Number(p) || 42));
+    positionFab() {
+        const fab = this.root?.querySelector('.stsc-fab');
+        if (!fab) return;
+        const size = 44;
+        const vw = Math.max(200, window.innerWidth || 390);
+        const vh = Math.max(300, window.innerHeight || 700);
+        const xPct = Number.isFinite(Number(this.settings?.fabXPercent))
+            ? Number(this.settings.fabXPercent)
+            : 90;
+        const yPct = Number.isFinite(Number(this.settings?.fabYPercent))
+            ? Number(this.settings.fabYPercent)
+            : 78;
+
+        const left = Math.max(8, Math.min(vw - size - 8, (xPct / 100) * (vw - size)));
+        const top = Math.max(54, Math.min(vh - size - 16, (yPct / 100) * (vh - size)));
+        fab.style.left = `${Math.round(left)}px`;
+        fab.style.top = `${Math.round(top)}px`;
     }
 
-    bindHandleDrag(handle) {
+    bindFab(fab) {
         let dragging = false;
         let moved = false;
+        let startX = 0;
         let startY = 0;
-        let startTopPx = 0;
+        let startLeft = 0;
+        let startTop = 0;
         let suppressClickUntil = 0;
 
-        handle.addEventListener('pointerdown', (e) => {
+        fab.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return;
             dragging = true;
             moved = false;
+            startX = e.clientX;
             startY = e.clientY;
-            const rect = handle.getBoundingClientRect();
-            startTopPx = rect.top + rect.height / 2;
-            handle.setPointerCapture?.(e.pointerId);
+            const rect = fab.getBoundingClientRect();
+            startLeft = rect.left;
+            startTop = rect.top;
+            fab.setPointerCapture?.(e.pointerId);
         });
 
-        handle.addEventListener('pointermove', (e) => {
+        fab.addEventListener('pointermove', (e) => {
             if (!dragging) return;
+            const dx = e.clientX - startX;
             const dy = e.clientY - startY;
-            if (!moved && Math.abs(dy) < 12) return;
+            if (!moved && Math.hypot(dx, dy) < 10) return;
             moved = true;
-            const pct = this.clampPercent(((startTopPx + dy) / window.innerHeight) * 100);
-            handle.style.top = `${pct}%`;
+            const size = 44;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const nextLeft = Math.max(8, Math.min(vw - size - 8, startLeft + dx));
+            const nextTop = Math.max(54, Math.min(vh - size - 16, startTop + dy));
+            fab.style.left = `${Math.round(nextLeft)}px`;
+            fab.style.top = `${Math.round(nextTop)}px`;
         });
 
-        handle.addEventListener('pointerup', (e) => {
+        fab.addEventListener('pointerup', (e) => {
             if (!dragging) return;
             dragging = false;
             try {
-                handle.releasePointerCapture?.(e.pointerId);
+                fab.releasePointerCapture?.(e.pointerId);
             } catch {
                 // ignore
             }
             if (moved) {
                 suppressClickUntil = Date.now() + 350;
-                const rect = handle.getBoundingClientRect();
-                const pct = this.clampPercent(((rect.top + rect.height / 2) / window.innerHeight) * 100);
-                this.cb.onHandleMoved?.(Math.round(pct));
+                const size = 44;
+                const rect = fab.getBoundingClientRect();
+                const xPct = Math.round(
+                    (rect.left / Math.max(1, window.innerWidth - size)) * 100,
+                );
+                const yPct = Math.round(
+                    (rect.top / Math.max(1, window.innerHeight - size)) * 100,
+                );
+                this.cb.onFabMoved?.(
+                    Math.max(0, Math.min(100, xPct)),
+                    Math.max(0, Math.min(100, yPct)),
+                );
             }
         });
 
-        handle.addEventListener('pointercancel', (e) => {
+        fab.addEventListener('pointercancel', (e) => {
             dragging = false;
             moved = false;
             try {
-                handle.releasePointerCapture?.(e.pointerId);
+                fab.releasePointerCapture?.(e.pointerId);
             } catch {
                 // ignore
             }
         });
 
-        // Use native click for opening so mobile Safari never fires a ghost click onto the backdrop
-        handle.addEventListener('click', (e) => {
+        fab.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             if (Date.now() < suppressClickUntil) return;
@@ -200,9 +220,18 @@ export class CompanionUI {
         });
     }
 
-    bindDrawerEvents() {
+    bindWindowEvents() {
+        const overlay = this.root.querySelector('[data-role="overlay"]');
+        overlay?.addEventListener('click', (e) => {
+            if (e.target === overlay && Date.now() - this.openedAt >= 260) {
+                this.setOpen(false);
+            }
+        });
+
         this.root.addEventListener('click', (e) => {
-            const target = e.target.closest('[data-action], [data-tab], [data-char-filter], [data-sch-filter]');
+            const target = e.target.closest(
+                '[data-action], [data-tab], [data-char-filter], [data-sch-filter]',
+            );
             if (!target) return;
 
             if (target.dataset.tab) {
@@ -225,17 +254,11 @@ export class CompanionUI {
             const id = target.dataset.id || '';
 
             switch (action) {
-                case 'close-drawer':
-                    if (target.classList.contains('stsc-backdrop') && Date.now() - this.openedAt < 350) {
-                        break;
-                    }
+                case 'close-window':
                     this.setOpen(false);
                     break;
                 case 'reanalyze':
                     this.cb.onReanalyze?.();
-                    break;
-                case 'toggle-dock':
-                    this.cb.onToggleDock?.();
                     break;
                 case 'open-settings':
                     this.cb.onOpenSettings?.();
@@ -338,11 +361,11 @@ export class CompanionUI {
         if (!this.root) return;
         if (this.isOpen) {
             this.openedAt = Date.now();
+            this.hasUnread = false;
         }
         this.root.classList.toggle('stsc-open', this.isOpen);
+        this.updateFabIndicators();
         if (this.isOpen) {
-            this.hasUnread = false;
-            this.updateHandleIndicators();
             this.render();
         }
     }
@@ -355,13 +378,9 @@ export class CompanionUI {
         this.settings = settings;
         if (!this.root) return;
         this.root.classList.toggle('stsc-hidden', !settings.enabled);
-        this.root.dataset.dock = settings.dockSide === 'left' ? 'left' : 'right';
-        this.root.style.setProperty('--stsc-drawer-width', `${settings.drawerWidth || 390}px`);
-        const handle = this.root.querySelector('.stsc-handle');
-        if (handle) {
-            handle.style.top = `${this.clampPercent(settings.handleTopPercent ?? 42)}%`;
-        }
-        this.updateHandleIndicators();
+        this.root.style.setProperty('--stsc-win-width', `${settings.windowWidth || 410}px`);
+        this.positionFab();
+        this.updateFabIndicators();
         if (this.isOpen) this.render();
     }
 
@@ -372,7 +391,7 @@ export class CompanionUI {
         if (markUnread && !this.isOpen) {
             this.hasUnread = true;
         }
-        this.updateHandleIndicators();
+        this.updateFabIndicators();
         if (this.isOpen) {
             this.render();
         }
@@ -396,18 +415,18 @@ export class CompanionUI {
         const reBtn = this.root.querySelector('[data-action="reanalyze"]');
         if (reBtn) reBtn.classList.toggle('is-spinning', this.isAnalyzing);
 
-        this.updateHandleIndicators();
+        this.updateFabIndicators();
         this.renderBanner();
     }
 
-    updateHandleIndicators() {
+    updateFabIndicators() {
         if (!this.root) return;
-        const handle = this.root.querySelector('.stsc-handle');
-        const badge = this.root.querySelector('.stsc-handle-badge');
-        if (!handle || !badge) return;
+        const fab = this.root.querySelector('.stsc-fab');
+        const badge = this.root.querySelector('.stsc-fab-badge');
+        if (!fab || !badge) return;
 
-        handle.classList.toggle('stsc-analyzing', this.isAnalyzing);
-        handle.classList.toggle('stsc-has-unread', this.hasUnread);
+        fab.classList.toggle('is-analyzing', this.isAnalyzing);
+        fab.classList.toggle('has-unread', this.hasUnread);
 
         const activeSchCount = this.getActiveScheduleCount();
         const presentCount = this.getPresentCharCount();
@@ -415,9 +434,9 @@ export class CompanionUI {
 
         if (this.settings?.showBadgeCount && displayCount > 0) {
             badge.textContent = displayCount > 99 ? '99+' : String(displayCount);
-            badge.classList.remove('stsc-badge-empty');
+            badge.classList.remove('is-empty');
         } else {
-            badge.classList.add('stsc-badge-empty');
+            badge.classList.add('is-empty');
         }
     }
 
@@ -433,21 +452,19 @@ export class CompanionUI {
     }
 
     showToast(msg) {
-        if (!this.root) return;
-        const drawer = this.root.querySelector('.stsc-drawer');
-        if (!drawer) return;
-        drawer.querySelector('.stsc-toast')?.remove();
+        const win = this.root?.querySelector('.stsc-win');
+        if (!win) return;
+        win.querySelector('.stsc-toast')?.remove();
         const el = document.createElement('div');
         el.className = 'stsc-toast';
         el.textContent = msg;
-        drawer.appendChild(el);
+        win.appendChild(el);
         clearTimeout(this.toastTimer);
         this.toastTimer = setTimeout(() => el.remove(), 2200);
     }
 
     render() {
         if (!this.root) return;
-        // Tabs active states & counts
         const charCountEl = this.root.querySelector('[data-role="char-count"]');
         const schCountEl = this.root.querySelector('[data-role="sch-count"]');
         const ignoredSet = new Set(this.ignoredIds || []);
@@ -514,7 +531,7 @@ export class CompanionUI {
                         ${
                             storyTime
                                 ? `<span class="stsc-time-value">${escapeHtml(storyTime)}</span>`
-                                : `<span class="stsc-time-empty">尚未锚定（副API自动提取或手动设置）</span>`
+                                : `<span class="stsc-time-empty">尚未锚定</span>`
                         }
                     </div>
                     <button type="button" class="stsc-mini-btn" data-action="open-edit-time">修改</button>
@@ -641,7 +658,6 @@ export class CompanionUI {
                             sourceMeta: { bookName: e.bookName, uid: e.uid, comment: e.comment },
                             dynamic: {},
                             history: [],
-                            unmet: true,
                         };
                         return this.renderCharCardHtml(rec, e, presentSet.has(e.id));
                     })
@@ -649,7 +665,6 @@ export class CompanionUI {
             return;
         }
 
-        // 'default' or 'evolved'
         const trackedAll = Object.values(snap?.characters || {}).filter((c) => !ignoredSet.has(c.id));
 
         if (this.charFilter === 'evolved') {
@@ -672,7 +687,6 @@ export class CompanionUI {
             return;
         }
 
-        // Default view: Present this floor pinned on top + Previously met roster below
         const presentList = trackedAll
             .filter((c) => presentSet.has(c.id))
             .filter((c) => this.matchesSearch(c, loreIndex?.byId?.[c.id], q))
@@ -720,7 +734,6 @@ export class CompanionUI {
         const hasDyn = this.hasDynamicContent(rec);
         const initial = (rec.name || '?').slice(0, 1);
 
-        // Preview snippet
         const previewParts = [];
         if (dyn.identity) previewParts.push(dyn.identity);
         if (dyn.relationship) previewParts.push(`关系：${dyn.relationship}`);
@@ -735,14 +748,12 @@ export class CompanionUI {
 
         let detailHtml = '';
         if (isExpanded) {
-            // Aliases
             const aliasHtml = rec.aliases?.length
                 ? `<div class="stsc-alias-row">${rec.aliases
                       .map((a) => `<span class="stsc-alias-chip">${escapeHtml(a)}</span>`)
                       .join('')}</div>`
                 : '';
 
-            // Layer 1: Dynamic Evolution
             let dynLayerHtml = '';
             if (hasDyn) {
                 const kvRows = Object.entries(DYNAMIC_FIELD_LABELS)
@@ -780,14 +791,13 @@ export class CompanionUI {
 
                 dynLayerHtml = `
                     <div class="stsc-layer stsc-layer-dynamic">
-                        <div class="stsc-layer-title"><span>⚡ 当前现状与剧情演化</span></div>
+                        <div class="stsc-layer-title">⚡ 当前现状与剧情演化</div>
                         ${kvRows ? `<div class="stsc-kv-list">${kvRows}</div>` : ''}
                         ${historyHtml}
                     </div>
                 `;
             }
 
-            // Layer 2: Static Original Lore / Base Summary
             let staticLayerHtml = '';
             const rawLoreContent = loreEntry?.content || '';
             if (rawLoreContent) {
@@ -801,9 +811,7 @@ export class CompanionUI {
                     .join(' · ');
                 staticLayerHtml = `
                     <div class="stsc-layer">
-                        <div class="stsc-layer-title">
-                            <span>📖 原始${source === 'card' ? '角色卡设定' : '世界书介绍'}</span>
-                        </div>
+                        <div class="stsc-layer-title">📖 原始${source === 'card' ? '角色卡设定' : '世界书介绍'}</div>
                         ${metaLabel ? `<div class="stsc-lore-meta">来源：${escapeHtml(metaLabel)}</div>` : ''}
                         <div class="stsc-lore-content">${escapeHtml(publicText || '（此条目全部内容已被隐藏规则折叠）')}</div>
                         ${
@@ -823,7 +831,7 @@ export class CompanionUI {
             } else if (rec.baseSummary) {
                 staticLayerHtml = `
                     <div class="stsc-layer">
-                        <div class="stsc-layer-title"><span>📝 初始人物档案（${escapeHtml(CHAR_SOURCE_LABELS[source] || source)}）</span></div>
+                        <div class="stsc-layer-title">📝 初始人物档案（${escapeHtml(CHAR_SOURCE_LABELS[source] || source)}）</div>
                         <div class="stsc-lore-content">${escapeHtml(rec.baseSummary)}</div>
                     </div>
                 `;
@@ -882,7 +890,6 @@ export class CompanionUI {
             list = all.filter((s) => s.status === SCHEDULE_STATUS.CANCELLED);
         }
 
-        // Sort: tentative/confirmed first (newest updated first), then done/cancelled
         const statusOrder = {
             [SCHEDULE_STATUS.CONFIRMED]: 0,
             [SCHEDULE_STATUS.TENTATIVE]: 1,
@@ -924,7 +931,7 @@ export class CompanionUI {
                    ${s.participants
                        .map(
                            (p) =>
-                               `<button type="button" class="stsc-participant-chip" data-action="jump-to-char" data-name="${escapeHtml(p)}" title="点击查看 ${escapeHtml(p)} 的人物档案">👤 ${escapeHtml(p)}</button>`,
+                               `<button type="button" class="stsc-participant-chip" data-action="jump-to-char" data-name="${escapeHtml(p)}">👤 ${escapeHtml(p)}</button>`,
                        )
                        .join('')}
                </div>`
@@ -989,7 +996,7 @@ export class CompanionUI {
         } else {
             const total = (this.snapshot?.schedules || []).length;
             footer.innerHTML = `
-                <span class="stsc-footer-info">共 ${total} 条记录 · 按楼层/Swipe 自动快照</span>
+                <span class="stsc-footer-info">共 ${total} 条记录 · 按楼层自动快照</span>
                 <button type="button" class="stsc-primary-btn" data-action="open-add-sch">+ 添加日程</button>
             `;
         }
@@ -1000,7 +1007,6 @@ export class CompanionUI {
         const norm = normalizeName(name);
         let foundId = null;
 
-        // 1. Check tracked characters
         for (const [id, rec] of Object.entries(this.snapshot?.characters || {})) {
             if (
                 normalizeName(rec.name) === norm ||
@@ -1011,7 +1017,6 @@ export class CompanionUI {
             }
         }
 
-        // 2. Fallback: check all worldbook entries
         let foundInAllLoreOnly = false;
         if (!foundId) {
             for (const entry of this.loreIndex?.entries || []) {
@@ -1243,7 +1248,10 @@ export class CompanionUI {
             for (const c of Object.values(this.snapshot?.characters || {})) {
                 if (seen.has(c.id)) continue;
                 seen.add(c.id);
-                candidates.push({ id: c.id, label: `${c.name}（${CHAR_SOURCE_LABELS[c.source] || c.source}）` });
+                candidates.push({
+                    id: c.id,
+                    label: `${c.name}（${CHAR_SOURCE_LABELS[c.source] || c.source}）`,
+                });
             }
             for (const e of this.loreIndex?.entries || []) {
                 if (seen.has(e.id)) continue;

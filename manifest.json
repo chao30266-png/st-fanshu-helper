@@ -6,8 +6,8 @@
     "js": "index.js",
     "css": "style.css",
     "author": "Antigravity",
-    "version": "1.0.3",
+    "version": "1.1.0",
     "homePage": "",
     "auto_update": false,
-    "description": "零侵入只读型酒馆插件：通过副API自动记录User日程与约定，结合多源世界书扫描与动态演化档案，提供贴边小箭头一键唤出的独立悬浮窗。"
+    "description": "零侵入只读型酒馆插件：通过副API自动记录User日程与约定，结合多源世界书扫描与动态演化档案，通过可拖动悬浮球一键唤出小悬浮窗查看。"
 }

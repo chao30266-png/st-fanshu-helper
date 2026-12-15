@@ -490,8 +490,7 @@ function syncSettingsControlsFromState() {
     if (customBlock) customBlock.style.display = s.apiMode === 'profile' ? 'none' : '';
     if (profileBlock) profileBlock.style.display = s.apiMode === 'profile' ? '' : 'none';
 
-    setValue('stsc_dock_side', s.dockSide);
-    setValue('stsc_drawer_width', s.drawerWidth);
+    setValue('stsc_window_width', s.windowWidth);
     setChecked('stsc_show_badge', s.showBadgeCount);
 
     setValue('stsc_context_turns', s.contextTurns);
@@ -570,15 +569,10 @@ async function mountSettingsPanel() {
     bindInput('stsc_profile_id', (s, v) => (s.profileId = v));
 
     bindInput(
-        'stsc_dock_side',
-        (s, v) => (s.dockSide = v === 'left' ? 'left' : 'right'),
-        (s) => ui?.applySettings(s),
-    );
-    bindInput(
-        'stsc_drawer_width',
+        'stsc_window_width',
         (s, v) => {
             const n = parseInt(v, 10);
-            if (!Number.isNaN(n)) s.drawerWidth = Math.max(300, Math.min(620, n));
+            if (!Number.isNaN(n)) s.windowWidth = Math.max(320, Math.min(640, n));
         },
         (s) => ui?.applySettings(s),
     );
@@ -682,8 +676,17 @@ async function mountSettingsPanel() {
         );
     });
 
-    document.getElementById('stsc_btn_open_drawer')?.addEventListener('click', () => {
+    document.getElementById('stsc_btn_open_window')?.addEventListener('click', () => {
         ui?.setOpen(true);
+    });
+
+    document.getElementById('stsc_btn_reset_fab')?.addEventListener('click', () => {
+        const s = getSettings();
+        s.fabXPercent = 90;
+        s.fabYPercent = 78;
+        persistSettings();
+        ui?.applySettings(s);
+        showTestMsg(true, '已将 🍠 悬浮球重置回屏幕右下方');
     });
 
     document.getElementById('stsc_btn_clear_chat')?.addEventListener('click', async () => {
@@ -706,18 +709,11 @@ async function mountSettingsPanel() {
 
 function createUiInstance() {
     return new CompanionUI({
-        onHandleMoved(pct) {
+        onFabMoved(xPct, yPct) {
             const s = getSettings();
-            s.handleTopPercent = pct;
+            s.fabXPercent = xPct;
+            s.fabYPercent = yPct;
             persistSettings();
-        },
-        onToggleDock() {
-            const s = getSettings();
-            s.dockSide = s.dockSide === 'left' ? 'right' : 'left';
-            persistSettings();
-            ui.applySettings(s);
-            syncSettingsControlsFromState();
-            ui.showToast(`已切换至屏幕${s.dockSide === 'left' ? '左' : '右'}侧停靠`);
         },
         onOpenSettings() {
             const extBtn = document.getElementById('extensions-settings-button');

@@ -56,10 +56,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     },
     profileId: '',
 
-    // Floating drawer UI
-    dockSide: 'right',
-    handleTopPercent: 42,
-    drawerWidth: 390,
+    // Floating button & window UI
+    fabXPercent: 90,
+    fabYPercent: 78,
+    windowWidth: 410,
     showBadgeCount: true,
 
     // Extraction & filtering behavior
