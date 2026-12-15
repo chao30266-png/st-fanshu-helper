@@ -1,0 +1,202 @@
+<div class="stsc-settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>🍠 番薯小助手 · 日程与人物手账</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <!-- General toggles -->
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">基础开关（完全零侵入正文）</div>
+                <label class="checkbox_label" for="stsc_enabled">
+                    <input id="stsc_enabled" type="checkbox" />
+                    <span>启用插件与贴边悬浮小箭头</span>
+                </label>
+                <label class="checkbox_label" for="stsc_auto_local_scan">
+                    <input id="stsc_auto_local_scan" type="checkbox" />
+                    <span>正文输出后自动本地扫描世界书（零延迟、零消耗）</span>
+                </label>
+                <label class="checkbox_label" for="stsc_auto_analyze">
+                    <input id="stsc_auto_analyze" type="checkbox" />
+                    <span>正文输出后自动调用副 API 提取日程与人物演化</span>
+                </label>
+                <label class="checkbox_label" for="stsc_allow_auto_npc">
+                    <input id="stsc_allow_auto_npc" type="checkbox" />
+                    <span>允许副 API 为正文/玩家自创的非世界书重要角色自动建档</span>
+                </label>
+                <label class="checkbox_label" for="stsc_track_changes">
+                    <input id="stsc_track_changes" type="checkbox" />
+                    <span>允许副 API 追踪角色外貌/身份/年龄/关系/状态等剧情变化</span>
+                </label>
+            </div>
+
+            <!-- Secondary API Settings -->
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">副 API 配置（不消耗昂贵的主 API 额度）</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_api_mode">副 API 接入方式</label>
+                    <select id="stsc_api_mode" class="text_pole">
+                        <option value="custom">独立 OpenAI 兼容接口（Base URL + Key + 模型）</option>
+                        <option value="profile">复用酒馆 Connection Manager 连接配置（免跨域）</option>
+                    </select>
+                </div>
+
+                <!-- Custom OpenAI-compatible block -->
+                <div id="stsc_custom_api_block">
+                    <div class="stsc-settings-field">
+                        <label for="stsc_base_url">接口地址（Base URL）</label>
+                        <input
+                            id="stsc_base_url"
+                            type="text"
+                            class="text_pole"
+                            placeholder="例如：https://api.deepseek.com/v1 或中转地址"
+                        />
+                        <div class="stsc-settings-hint">
+                            支持自动补全 /v1/chat/completions；如浏览器提示 CORS 跨域，请改用下方“酒馆连接配置 Profile”模式。
+                        </div>
+                    </div>
+                    <div class="stsc-settings-field">
+                        <label for="stsc_api_key">API Key</label>
+                        <input
+                            id="stsc_api_key"
+                            type="password"
+                            class="text_pole"
+                            placeholder="sk-..."
+                            autocomplete="off"
+                        />
+                    </div>
+                    <div class="stsc-settings-field">
+                        <label for="stsc_model">副模型名称（Model）</label>
+                        <div class="stsc-settings-row" style="margin:0;">
+                            <input
+                                id="stsc_model"
+                                type="text"
+                                class="text_pole"
+                                list="stsc_model_datalist"
+                                placeholder="例如：deepseek-chat / gemini-2.5-flash"
+                                style="flex:1;"
+                            />
+                            <datalist id="stsc_model_datalist"></datalist>
+                            <button id="stsc_fetch_models" type="button" class="menu_button" style="width:auto;">
+                                拉取模型
+                            </button>
+                        </div>
+                    </div>
+                    <div class="stsc-settings-row">
+                        <div class="stsc-settings-field" style="flex:1;min-width:110px;">
+                            <label for="stsc_temperature">温度（Temperature）</label>
+                            <input id="stsc_temperature" type="number" step="0.05" min="0" max="1" class="text_pole" />
+                        </div>
+                        <div class="stsc-settings-field" style="flex:1;min-width:110px;">
+                            <label for="stsc_max_tokens">最大输出 Token</label>
+                            <input id="stsc_max_tokens" type="number" step="100" min="400" max="8192" class="text_pole" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ST Connection Manager Profile block -->
+                <div id="stsc_profile_api_block" style="display:none;">
+                    <div class="stsc-settings-field">
+                        <label for="stsc_profile_id">选择酒馆连接配置（Connection Profile）</label>
+                        <div class="stsc-settings-row" style="margin:0;">
+                            <select id="stsc_profile_id" class="text_pole" style="flex:1;"></select>
+                            <button id="stsc_refresh_profiles" type="button" class="menu_button" style="width:auto;">
+                                刷新
+                            </button>
+                        </div>
+                        <div class="stsc-settings-hint">
+                            先在酒馆「连接配置（Connection Manager）」里新建一个平价副模型配置，再在这里选中即可通过酒馆后端代理转发。
+                        </div>
+                    </div>
+                </div>
+
+                <div class="stsc-settings-row">
+                    <button id="stsc_test_api" type="button" class="menu_button" style="width:auto;">
+                        测试副 API 连接
+                    </button>
+                </div>
+                <div id="stsc_test_result" class="stsc-test-result"></div>
+            </div>
+
+            <!-- UI & Dock settings -->
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">贴边悬浮窗设置</div>
+                <div class="stsc-settings-row">
+                    <div class="stsc-settings-field" style="flex:1;min-width:120px;">
+                        <label for="stsc_dock_side">小箭头停靠位置</label>
+                        <select id="stsc_dock_side" class="text_pole">
+                            <option value="right">屏幕右侧边缘</option>
+                            <option value="left">屏幕左侧边缘</option>
+                        </select>
+                    </div>
+                    <div class="stsc-settings-field" style="flex:1;min-width:120px;">
+                        <label for="stsc_drawer_width">抽屉宽度（px）</label>
+                        <input id="stsc_drawer_width" type="number" min="300" max="620" step="10" class="text_pole" />
+                    </div>
+                </div>
+                <label class="checkbox_label" for="stsc_show_badge">
+                    <input id="stsc_show_badge" type="checkbox" />
+                    <span>在小箭头上显示待办日程/出场人数数字角标</span>
+                </label>
+                <div class="stsc-settings-hint">提示：按住贴边小箭头上下拖动，可自由调整其垂直停靠高度。</div>
+            </div>
+
+            <!-- Scan & Filter Rules -->
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">扫描与过滤规则（适配各类第三方角色卡）</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_context_turns">传给副 API 的前文衔接条数（用于跨轮邀约判定）</label>
+                    <input id="stsc_context_turns" type="number" min="1" max="4" step="1" class="text_pole" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_lore_exclude">世界书排除正则（匹配备注名，过滤非人物规则条目）</label>
+                    <input id="stsc_lore_exclude" type="text" class="text_pole" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_lore_include">世界书仅包含正则（可选，留空表示扫描全部）</label>
+                    <input id="stsc_lore_include" type="text" class="text_pole" placeholder="留空默认扫描全部世界书条目" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_spoiler_patterns">防剧透折叠正则（命中的隐藏设定段默认折叠）</label>
+                    <textarea id="stsc_spoiler_patterns" rows="2" class="text_pole"></textarea>
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_strip_tags">正文清洗正则（内存中剔除思考块、状态栏、样式标签）</label>
+                    <textarea id="stsc_strip_tags" rows="2" class="text_pole"></textarea>
+                </div>
+            </div>
+
+            <!-- Optional main prompt injection -->
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">可选：将临近日程反注给主模型（默认关闭）</div>
+                <label class="checkbox_label" for="stsc_inject_main">
+                    <input id="stsc_inject_main" type="checkbox" />
+                    <span>发消息前把未完成 User 日程精简注入主模型（防 AI 忘事）</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_inject_depth">注入深度（Depth，仅开启上方开关后生效）</label>
+                    <input id="stsc_inject_depth" type="number" min="0" max="10" step="1" class="text_pole" />
+                </div>
+                <div class="stsc-settings-hint">
+                    默认关闭时，插件完全不向主 API 注入任何字符（0 主模型 Token 消耗）。
+                </div>
+            </div>
+
+            <!-- Quick maintenance actions -->
+            <div class="stsc-settings-row">
+                <button id="stsc_btn_reanalyze" type="button" class="menu_button" style="width:auto;">
+                    立即分析本楼
+                </button>
+                <button id="stsc_btn_refresh_lore" type="button" class="menu_button" style="width:auto;">
+                    刷新世界书索引
+                </button>
+                <button id="stsc_btn_open_drawer" type="button" class="menu_button" style="width:auto;">
+                    打开悬浮窗
+                </button>
+                <button id="stsc_btn_clear_chat" type="button" class="menu_button" style="width:auto;">
+                    清空本聊天快照
+                </button>
+            </div>
+        </div>
+    </div>
+</div>

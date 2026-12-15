@@ -1,0 +1,1344 @@
+import {
+    CHAR_SOURCE_LABELS,
+    DYNAMIC_FIELD_LABELS,
+    SCHEDULE_STATUS,
+    SCHEDULE_STATUS_LABELS,
+    SCHEDULE_TYPE_LABELS,
+} from './constants.js';
+import {
+    escapeHtml,
+    formatCharacterForExport,
+    generateId,
+    normalizeName,
+    splitSpoilerContent,
+} from './utils.js';
+
+/**
+ * Isolated Edge-Docked Arrow Handle & Floating Drawer UI Controller.
+ * Mounts only into #stsc-root on document.body (never mutates chat messages).
+ */
+export class CompanionUI {
+    /**
+     * @param {object} callbacks
+     */
+    constructor(callbacks) {
+        this.cb = callbacks;
+        this.root = null;
+        this.isOpen = false;
+        this.activeTab = 'characters'; // 'characters' | 'schedules'
+        this.charFilter = 'default'; // 'default' | 'evolved' | 'all_lore' | 'ignored'
+        this.scheduleFilter = 'active'; // 'active' | 'done' | 'cancelled' | 'all'
+        this.searchQuery = '';
+        this.expandedChars = new Set();
+        this.expandedHistories = new Set();
+        this.expandedSpoilers = new Set();
+        this.highlightedCharId = null;
+
+        this.hasUnread = false;
+        this.isAnalyzing = false;
+        this.statusText = '就绪';
+        this.statusKind = 'idle'; // 'idle' | 'loading' | 'ok' | 'error'
+        this.banner = null; // { kind: 'warn'|'error', text: string }
+        this.modalState = null; // { type: 'edit_schedule'|'add_schedule'|'edit_char'|'add_char'|'merge_char'|'edit_time', data }
+
+        this.snapshot = null;
+        this.loreIndex = null;
+        this.settings = null;
+        this.ignoredIds = [];
+
+        this.toastTimer = null;
+    }
+
+    mount(settings) {
+        this.settings = settings;
+        let existing = document.getElementById('stsc-root');
+        if (existing) existing.remove();
+
+        const root = document.createElement('div');
+        root.id = 'stsc-root';
+        root.dataset.dock = settings.dockSide === 'left' ? 'left' : 'right';
+        root.style.setProperty('--stsc-drawer-width', `${settings.drawerWidth || 390}px`);
+        if (!settings.enabled) root.classList.add('stsc-hidden');
+
+        root.innerHTML = `
+            <div class="stsc-backdrop" data-action="close-drawer"></div>
+            <button type="button" class="stsc-handle" title="点击展开/收起番薯小助手（可上下拖动位置）">
+                <span class="stsc-handle-dot"></span>
+                <span class="stsc-handle-arrow">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="15 18 9 12 15 6"></polyline>
+                    </svg>
+                </span>
+                <span class="stsc-handle-badge stsc-badge-empty">0</span>
+            </button>
+            <aside class="stsc-drawer" aria-label="番薯小助手面板">
+                <div class="stsc-header">
+                    <div class="stsc-header-left">
+                        <span class="stsc-title">🍠 番薯小助手</span>
+                        <span class="stsc-status-pill" data-role="status-pill">就绪</span>
+                    </div>
+                    <div class="stsc-header-actions">
+                        <button type="button" class="stsc-icon-btn" data-action="reanalyze" title="重新扫描并调用副API分析本楼">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="stsc-icon-btn" data-action="toggle-dock" title="切换左侧/右侧停靠">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="17 1 21 5 17 9"></polyline>
+                                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                                <polyline points="7 23 3 19 7 15"></polyline>
+                                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="stsc-icon-btn" data-action="open-settings" title="打开插件设置">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="stsc-icon-btn" data-action="close-drawer" title="收起">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="stsc-tabs">
+                    <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
+                        <span>人物速查</span>
+                        <span class="stsc-tab-count" data-role="char-count">0</span>
+                    </button>
+                    <button type="button" class="stsc-tab-btn" data-tab="schedules">
+                        <span>User 日程</span>
+                        <span class="stsc-tab-count" data-role="sch-count">0</span>
+                    </button>
+                </div>
+                <div data-role="banner-slot"></div>
+                <div class="stsc-toolbar" data-role="toolbar"></div>
+                <div class="stsc-body" data-role="body"></div>
+                <div class="stsc-footer" data-role="footer"></div>
+                <div data-role="modal-slot"></div>
+            </aside>
+        `;
+
+        document.body.appendChild(root);
+        this.root = root;
+
+        const handle = root.querySelector('.stsc-handle');
+        handle.style.top = `${this.clampPercent(settings.handleTopPercent ?? 42)}%`;
+
+        this.bindHandleDrag(handle);
+        this.bindDrawerEvents();
+    }
+
+    clampPercent(p) {
+        return Math.max(8, Math.min(88, Number(p) || 42));
+    }
+
+    bindHandleDrag(handle) {
+        let dragging = false;
+        let moved = false;
+        let startY = 0;
+        let startTopPx = 0;
+
+        handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            dragging = true;
+            moved = false;
+            startY = e.clientY;
+            const rect = handle.getBoundingClientRect();
+            startTopPx = rect.top + rect.height / 2;
+            handle.setPointerCapture?.(e.pointerId);
+        });
+
+        handle.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            const dy = e.clientY - startY;
+            if (!moved && Math.abs(dy) < 6) return;
+            moved = true;
+            const pct = this.clampPercent(((startTopPx + dy) / window.innerHeight) * 100);
+            handle.style.top = `${pct}%`;
+        });
+
+        const finish = (e) => {
+            if (!dragging) return;
+            dragging = false;
+            try {
+                handle.releasePointerCapture?.(e.pointerId);
+            } catch {
+                // ignore
+            }
+            if (moved) {
+                const rect = handle.getBoundingClientRect();
+                const pct = this.clampPercent(((rect.top + rect.height / 2) / window.innerHeight) * 100);
+                this.cb.onHandleMoved?.(Math.round(pct));
+            } else {
+                this.toggleOpen();
+            }
+        };
+
+        handle.addEventListener('pointerup', finish);
+        handle.addEventListener('pointercancel', finish);
+    }
+
+    bindDrawerEvents() {
+        this.root.addEventListener('click', (e) => {
+            const target = e.target.closest('[data-action], [data-tab], [data-char-filter], [data-sch-filter]');
+            if (!target) return;
+
+            if (target.dataset.tab) {
+                this.activeTab = target.dataset.tab;
+                this.render();
+                return;
+            }
+            if (target.dataset.charFilter) {
+                this.charFilter = target.dataset.charFilter;
+                this.render();
+                return;
+            }
+            if (target.dataset.schFilter) {
+                this.scheduleFilter = target.dataset.schFilter;
+                this.render();
+                return;
+            }
+
+            const action = target.dataset.action;
+            const id = target.dataset.id || '';
+
+            switch (action) {
+                case 'close-drawer':
+                    this.setOpen(false);
+                    break;
+                case 'reanalyze':
+                    this.cb.onReanalyze?.();
+                    break;
+                case 'toggle-dock':
+                    this.cb.onToggleDock?.();
+                    break;
+                case 'open-settings':
+                    this.cb.onOpenSettings?.();
+                    break;
+                case 'dismiss-banner':
+                    this.banner = null;
+                    this.renderBanner();
+                    break;
+                case 'clear-search':
+                    this.searchQuery = '';
+                    this.render();
+                    break;
+                case 'toggle-char-card':
+                    if (this.expandedChars.has(id)) this.expandedChars.delete(id);
+                    else this.expandedChars.add(id);
+                    this.renderBody();
+                    break;
+                case 'toggle-history':
+                    if (this.expandedHistories.has(id)) this.expandedHistories.delete(id);
+                    else this.expandedHistories.add(id);
+                    this.renderBody();
+                    break;
+                case 'toggle-spoiler':
+                    if (this.expandedSpoilers.has(id)) this.expandedSpoilers.delete(id);
+                    else this.expandedSpoilers.add(id);
+                    this.renderBody();
+                    break;
+                case 'ignore-char':
+                    this.cb.onIgnoreCharacter?.(id, true);
+                    break;
+                case 'unignore-char':
+                    this.cb.onIgnoreCharacter?.(id, false);
+                    break;
+                case 'delete-char':
+                    this.cb.onDeleteCharacter?.(id);
+                    break;
+                case 'copy-char-lore':
+                    this.handleCopyCharLore(id);
+                    break;
+                case 'open-edit-char':
+                    this.openEditCharModal(id);
+                    break;
+                case 'open-add-char':
+                    this.modalState = { type: 'add_char', data: {} };
+                    this.renderModal();
+                    break;
+                case 'open-merge-char':
+                    this.modalState = { type: 'merge_char', data: { fromId: id } };
+                    this.renderModal();
+                    break;
+                case 'jump-to-char':
+                    this.jumpToCharacterByName(target.dataset.name || '');
+                    break;
+                case 'sch-status':
+                    this.cb.onUpdateScheduleStatus?.(id, target.dataset.status);
+                    break;
+                case 'sch-delete':
+                    this.cb.onDeleteSchedule?.(id);
+                    break;
+                case 'open-edit-sch':
+                    this.openEditScheduleModal(id);
+                    break;
+                case 'open-add-sch':
+                    this.modalState = { type: 'add_schedule', data: {} };
+                    this.renderModal();
+                    break;
+                case 'open-edit-time':
+                    this.modalState = {
+                        type: 'edit_time',
+                        data: { storyTime: this.snapshot?.storyTime || '' },
+                    };
+                    this.renderModal();
+                    break;
+                case 'close-modal':
+                    this.modalState = null;
+                    this.renderModal();
+                    break;
+                case 'submit-modal':
+                    this.handleModalSubmit();
+                    break;
+                default:
+                    break;
+            }
+        });
+
+        this.root.addEventListener('input', (e) => {
+            if (e.target.matches('[data-role="search-input"]')) {
+                this.searchQuery = e.target.value || '';
+                const clearBtn = this.root.querySelector('[data-action="clear-search"]');
+                if (clearBtn) {
+                    clearBtn.style.display = this.searchQuery ? '' : 'none';
+                }
+                this.renderBody();
+            }
+        });
+    }
+
+    setOpen(open) {
+        this.isOpen = Boolean(open);
+        if (!this.root) return;
+        this.root.classList.toggle('stsc-open', this.isOpen);
+        if (this.isOpen) {
+            this.hasUnread = false;
+            this.updateHandleIndicators();
+            this.render();
+        }
+    }
+
+    toggleOpen() {
+        this.setOpen(!this.isOpen);
+    }
+
+    applySettings(settings) {
+        this.settings = settings;
+        if (!this.root) return;
+        this.root.classList.toggle('stsc-hidden', !settings.enabled);
+        this.root.dataset.dock = settings.dockSide === 'left' ? 'left' : 'right';
+        this.root.style.setProperty('--stsc-drawer-width', `${settings.drawerWidth || 390}px`);
+        const handle = this.root.querySelector('.stsc-handle');
+        if (handle) {
+            handle.style.top = `${this.clampPercent(settings.handleTopPercent ?? 42)}%`;
+        }
+        this.updateHandleIndicators();
+        if (this.isOpen) this.render();
+    }
+
+    setData({ snapshot, loreIndex, ignoredIds, markUnread = false }) {
+        this.snapshot = snapshot;
+        this.loreIndex = loreIndex;
+        this.ignoredIds = ignoredIds || [];
+        if (markUnread && !this.isOpen) {
+            this.hasUnread = true;
+        }
+        this.updateHandleIndicators();
+        if (this.isOpen) {
+            this.render();
+        }
+    }
+
+    setStatus(kind, text, banner = null) {
+        this.statusKind = kind;
+        this.statusText = text;
+        this.isAnalyzing = kind === 'loading';
+        if (banner !== undefined) {
+            this.banner = banner;
+        }
+        if (!this.root) return;
+
+        const pill = this.root.querySelector('[data-role="status-pill"]');
+        if (pill) {
+            pill.textContent = text;
+            pill.className = `stsc-status-pill ${kind === 'loading' ? 'is-loading' : kind === 'error' ? 'is-error' : kind === 'ok' ? 'is-ok' : ''}`;
+            pill.title = banner?.text || text;
+        }
+        const reBtn = this.root.querySelector('[data-action="reanalyze"]');
+        if (reBtn) reBtn.classList.toggle('is-spinning', this.isAnalyzing);
+
+        this.updateHandleIndicators();
+        this.renderBanner();
+    }
+
+    updateHandleIndicators() {
+        if (!this.root) return;
+        const handle = this.root.querySelector('.stsc-handle');
+        const badge = this.root.querySelector('.stsc-handle-badge');
+        if (!handle || !badge) return;
+
+        handle.classList.toggle('stsc-analyzing', this.isAnalyzing);
+        handle.classList.toggle('stsc-has-unread', this.hasUnread);
+
+        const activeSchCount = this.getActiveScheduleCount();
+        const presentCount = this.getPresentCharCount();
+        const displayCount = activeSchCount || presentCount;
+
+        if (this.settings?.showBadgeCount && displayCount > 0) {
+            badge.textContent = displayCount > 99 ? '99+' : String(displayCount);
+            badge.classList.remove('stsc-badge-empty');
+        } else {
+            badge.classList.add('stsc-badge-empty');
+        }
+    }
+
+    getActiveScheduleCount() {
+        return (this.snapshot?.schedules || []).filter(
+            (s) => s.status === SCHEDULE_STATUS.CONFIRMED || s.status === SCHEDULE_STATUS.TENTATIVE,
+        ).length;
+    }
+
+    getPresentCharCount() {
+        const ignoredSet = new Set(this.ignoredIds || []);
+        return (this.snapshot?.presentIds || []).filter((id) => !ignoredSet.has(id)).length;
+    }
+
+    showToast(msg) {
+        if (!this.root) return;
+        const drawer = this.root.querySelector('.stsc-drawer');
+        if (!drawer) return;
+        drawer.querySelector('.stsc-toast')?.remove();
+        const el = document.createElement('div');
+        el.className = 'stsc-toast';
+        el.textContent = msg;
+        drawer.appendChild(el);
+        clearTimeout(this.toastTimer);
+        this.toastTimer = setTimeout(() => el.remove(), 2200);
+    }
+
+    render() {
+        if (!this.root) return;
+        // Tabs active states & counts
+        const charCountEl = this.root.querySelector('[data-role="char-count"]');
+        const schCountEl = this.root.querySelector('[data-role="sch-count"]');
+        const ignoredSet = new Set(this.ignoredIds || []);
+        const trackedVisible = Object.values(this.snapshot?.characters || {}).filter(
+            (c) => !ignoredSet.has(c.id),
+        ).length;
+
+        if (charCountEl) charCountEl.textContent = String(trackedVisible);
+        if (schCountEl) schCountEl.textContent = String(this.getActiveScheduleCount());
+
+        for (const btn of this.root.querySelectorAll('.stsc-tab-btn')) {
+            btn.classList.toggle('is-active', btn.dataset.tab === this.activeTab);
+        }
+
+        this.renderBanner();
+        this.renderToolbar();
+        this.renderBody();
+        this.renderFooter();
+        this.renderModal();
+    }
+
+    renderBanner() {
+        const slot = this.root?.querySelector('[data-role="banner-slot"]');
+        if (!slot) return;
+        if (!this.banner) {
+            slot.innerHTML = '';
+            return;
+        }
+        const cls = this.banner.kind === 'error' ? 'is-error' : 'is-warn';
+        slot.innerHTML = `
+            <div class="stsc-banner ${cls}">
+                <span>${escapeHtml(this.banner.text)}</span>
+                <button type="button" class="stsc-banner-close" data-action="dismiss-banner" title="关闭提示">×</button>
+            </div>
+        `;
+    }
+
+    renderToolbar() {
+        const tb = this.root?.querySelector('[data-role="toolbar"]');
+        if (!tb) return;
+
+        if (this.activeTab === 'characters') {
+            const ignoredCount = (this.ignoredIds || []).length;
+            tb.innerHTML = `
+                <div class="stsc-search-wrap">
+                    <input type="text" class="stsc-search-input" data-role="search-input"
+                        placeholder="搜索名字、别名、身份或世界书内容..."
+                        value="${escapeHtml(this.searchQuery)}" />
+                    <button type="button" class="stsc-search-clear" data-action="clear-search" style="${this.searchQuery ? '' : 'display:none;'}">×</button>
+                </div>
+                <div class="stsc-filter-row">
+                    <button type="button" class="stsc-pill ${this.charFilter === 'default' ? 'is-active' : ''}" data-char-filter="default">本楼 & 已遇</button>
+                    <button type="button" class="stsc-pill ${this.charFilter === 'evolved' ? 'is-active' : ''}" data-char-filter="evolved">有剧情变化</button>
+                    <button type="button" class="stsc-pill ${this.charFilter === 'all_lore' ? 'is-active' : ''}" data-char-filter="all_lore">全部世界书</button>
+                    ${ignoredCount ? `<button type="button" class="stsc-pill ${this.charFilter === 'ignored' ? 'is-active' : ''}" data-char-filter="ignored">已忽略 (${ignoredCount})</button>` : ''}
+                </div>
+            `;
+        } else {
+            const storyTime = this.snapshot?.storyTime || '';
+            tb.innerHTML = `
+                <div class="stsc-time-bar">
+                    <div>
+                        <span>🕒 当前时间：</span>
+                        ${
+                            storyTime
+                                ? `<span class="stsc-time-value">${escapeHtml(storyTime)}</span>`
+                                : `<span class="stsc-time-empty">尚未锚定（副API自动提取或手动设置）</span>`
+                        }
+                    </div>
+                    <button type="button" class="stsc-mini-btn" data-action="open-edit-time">修改</button>
+                </div>
+                <div class="stsc-filter-row">
+                    <button type="button" class="stsc-pill ${this.scheduleFilter === 'active' ? 'is-active' : ''}" data-sch-filter="active">待办 & 待确认</button>
+                    <button type="button" class="stsc-pill ${this.scheduleFilter === 'done' ? 'is-active' : ''}" data-sch-filter="done">已完成</button>
+                    <button type="button" class="stsc-pill ${this.scheduleFilter === 'cancelled' ? 'is-active' : ''}" data-sch-filter="cancelled">已取消</button>
+                    <button type="button" class="stsc-pill ${this.scheduleFilter === 'all' ? 'is-active' : ''}" data-sch-filter="all">全部</button>
+                </div>
+            `;
+        }
+    }
+
+    renderBody() {
+        const body = this.root?.querySelector('[data-role="body"]');
+        if (!body) return;
+        if (this.activeTab === 'characters') {
+            this.renderCharactersBody(body);
+        } else {
+            this.renderSchedulesBody(body);
+        }
+    }
+
+    hasDynamicContent(rec) {
+        if (!rec) return false;
+        const dyn = rec.dynamic || {};
+        const hasFields = Object.values(dyn).some((v) => typeof v === 'string' && v.trim());
+        const hasHistory = Array.isArray(rec.history) && rec.history.length > 0;
+        return hasFields || hasHistory;
+    }
+
+    matchesSearch(item, loreEntry, q) {
+        if (!q) return true;
+        const lq = q.toLowerCase();
+        const hay = [
+            item.name,
+            ...(item.aliases || []),
+            item.baseSummary,
+            ...Object.values(item.dynamic || {}),
+            loreEntry?.comment,
+            loreEntry?.bookName,
+            loreEntry?.content,
+        ]
+            .filter(Boolean)
+            .join('\n')
+            .toLowerCase();
+        return hay.includes(lq);
+    }
+
+    renderCharactersBody(body) {
+        const snap = this.snapshot;
+        const loreIndex = this.loreIndex;
+        const ignoredSet = new Set(this.ignoredIds || []);
+        const presentSet = new Set(snap?.presentIds || []);
+        const q = this.searchQuery.trim();
+
+        if (this.charFilter === 'ignored') {
+            const ignoredItems = Array.from(ignoredSet)
+                .map((id) => {
+                    const entry = loreIndex?.byId?.[id];
+                    const rec = snap?.characters?.[id];
+                    if (!entry && !rec) return null;
+                    return {
+                        id,
+                        name: rec?.name || entry?.name || id,
+                        source: rec?.source || entry?.source || 'worldbook',
+                        bookName: entry?.bookName || rec?.sourceMeta?.bookName || '',
+                        comment: entry?.comment || '',
+                    };
+                })
+                .filter(Boolean);
+
+            if (!ignoredItems.length) {
+                body.innerHTML = `<div class="stsc-empty">暂无已忽略词条。</div>`;
+                return;
+            }
+            body.innerHTML = ignoredItems
+                .map(
+                    (it) => `
+                <div class="stsc-card">
+                    <div class="stsc-card-head" style="cursor:default">
+                        <div class="stsc-card-head-main">
+                            <div class="stsc-card-title-row">
+                                <span class="stsc-char-name">${escapeHtml(it.name)}</span>
+                                <span class="stsc-tag stsc-tag-${escapeHtml(it.source)}">${escapeHtml(CHAR_SOURCE_LABELS[it.source] || it.source)}</span>
+                            </div>
+                            ${it.bookName || it.comment ? `<div class="stsc-card-preview">${escapeHtml([it.bookName, it.comment].filter(Boolean).join(' · '))}</div>` : ''}
+                        </div>
+                        <button type="button" class="stsc-mini-btn is-primary" data-action="unignore-char" data-id="${escapeHtml(it.id)}">恢复</button>
+                    </div>
+                </div>`,
+                )
+                .join('');
+            return;
+        }
+
+        if (this.charFilter === 'all_lore') {
+            const entries = (loreIndex?.entries || []).filter((e) => !ignoredSet.has(e.id));
+            const filtered = entries.filter((e) => {
+                const rec = snap?.characters?.[e.id] || {
+                    id: e.id,
+                    name: e.name,
+                    aliases: e.keys,
+                    source: e.source,
+                };
+                return this.matchesSearch(rec, e, q);
+            });
+            if (!filtered.length) {
+                body.innerHTML = `<div class="stsc-empty">${q ? '没有匹配的世界书词条。' : '当前角色卡未加载到世界书或卡面词条。'}</div>`;
+                return;
+            }
+            body.innerHTML =
+                `<div class="stsc-section-label"><span>当前全部生效世界书与卡面（${filtered.length}）</span></div>` +
+                filtered
+                    .map((e) => {
+                        const rec = snap?.characters?.[e.id] || {
+                            id: e.id,
+                            name: e.name,
+                            aliases: (e.keys || []).filter(
+                                (k) => normalizeName(k) !== normalizeName(e.name),
+                            ),
+                            source: e.source,
+                            sourceMeta: { bookName: e.bookName, uid: e.uid, comment: e.comment },
+                            dynamic: {},
+                            history: [],
+                            unmet: true,
+                        };
+                        return this.renderCharCardHtml(rec, e, presentSet.has(e.id));
+                    })
+                    .join('');
+            return;
+        }
+
+        // 'default' or 'evolved'
+        const trackedAll = Object.values(snap?.characters || {}).filter((c) => !ignoredSet.has(c.id));
+
+        if (this.charFilter === 'evolved') {
+            const evolved = trackedAll
+                .filter((c) => this.hasDynamicContent(c))
+                .filter((c) => this.matchesSearch(c, loreIndex?.byId?.[c.id], q))
+                .sort((a, b) => (b.lastSeenFloor ?? -1) - (a.lastSeenFloor ?? -1));
+
+            if (!evolved.length) {
+                body.innerHTML = `<div class="stsc-empty">还没有记录到角色外貌/身份/关系等剧情演化。<br>剧情推进后，副 API 会自动捕捉角色变化并汇总于此。</div>`;
+                return;
+            }
+            body.innerHTML =
+                `<div class="stsc-section-label"><span>已发生剧情演化的角色（${evolved.length}）</span></div>` +
+                evolved
+                    .map((c) =>
+                        this.renderCharCardHtml(c, loreIndex?.byId?.[c.id], presentSet.has(c.id)),
+                    )
+                    .join('');
+            return;
+        }
+
+        // Default view: Present this floor pinned on top + Previously met roster below
+        const presentList = trackedAll
+            .filter((c) => presentSet.has(c.id))
+            .filter((c) => this.matchesSearch(c, loreIndex?.byId?.[c.id], q))
+            .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+
+        const historyList = trackedAll
+            .filter((c) => !presentSet.has(c.id))
+            .filter((c) => this.matchesSearch(c, loreIndex?.byId?.[c.id], q))
+            .sort((a, b) => (b.lastSeenFloor ?? -1) - (a.lastSeenFloor ?? -1));
+
+        if (!presentList.length && !historyList.length) {
+            body.innerHTML = `
+                <div class="stsc-empty">
+                    ${
+                        q
+                            ? '当前已遇人物中未找到匹配项。<br>可切换到「全部世界书」搜索未出场角色。'
+                            : '当前还没有扫描到出场人物。<br>发送一条消息或点击右上角 <b>刷新按钮</b>，插件会自动扫描本楼人物与世界书设定。'
+                    }
+                </div>
+            `;
+            return;
+        }
+
+        let html = '';
+        if (presentList.length) {
+            html += `<div class="stsc-section-label"><span>✦ 本楼出场 / 提及（${presentList.length}）</span></div>`;
+            html += presentList
+                .map((c) => this.renderCharCardHtml(c, loreIndex?.byId?.[c.id], true))
+                .join('');
+        }
+        if (historyList.length) {
+            html += `<div class="stsc-section-label"><span>已遇人物图鉴（${historyList.length}）</span><span>按最近出场排序</span></div>`;
+            html += historyList
+                .map((c) => this.renderCharCardHtml(c, loreIndex?.byId?.[c.id], false))
+                .join('');
+        }
+        body.innerHTML = html;
+    }
+
+    renderCharCardHtml(rec, loreEntry, isPresent) {
+        const isExpanded = this.expandedChars.has(rec.id);
+        const isHighlighted = this.highlightedCharId === rec.id;
+        const source = rec.source || loreEntry?.source || 'worldbook';
+        const dyn = rec.dynamic || {};
+        const hasDyn = this.hasDynamicContent(rec);
+        const initial = (rec.name || '?').slice(0, 1);
+
+        // Preview snippet
+        const previewParts = [];
+        if (dyn.identity) previewParts.push(dyn.identity);
+        if (dyn.relationship) previewParts.push(`关系：${dyn.relationship}`);
+        if (!previewParts.length && rec.baseSummary) previewParts.push(rec.baseSummary);
+        if (!previewParts.length && loreEntry?.content) {
+            const { publicText } = splitSpoilerContent(
+                loreEntry.content,
+                this.settings?.spoilerPatterns || '',
+            );
+            previewParts.push(publicText.replace(/\s+/g, ' ').slice(0, 90));
+        }
+
+        let detailHtml = '';
+        if (isExpanded) {
+            // Aliases
+            const aliasHtml = rec.aliases?.length
+                ? `<div class="stsc-alias-row">${rec.aliases
+                      .map((a) => `<span class="stsc-alias-chip">${escapeHtml(a)}</span>`)
+                      .join('')}</div>`
+                : '';
+
+            // Layer 1: Dynamic Evolution
+            let dynLayerHtml = '';
+            if (hasDyn) {
+                const kvRows = Object.entries(DYNAMIC_FIELD_LABELS)
+                    .filter(([k]) => dyn[k] && String(dyn[k]).trim())
+                    .map(
+                        ([k, label]) =>
+                            `<div class="stsc-kv-item"><span class="stsc-kv-key">${escapeHtml(label)}：</span>${escapeHtml(dyn[k])}</div>`,
+                    )
+                    .join('');
+
+                let historyHtml = '';
+                if (Array.isArray(rec.history) && rec.history.length) {
+                    const showHist = this.expandedHistories.has(rec.id);
+                    historyHtml = `
+                        <button type="button" class="stsc-history-toggle" data-action="toggle-history" data-id="${escapeHtml(rec.id)}">
+                            ${showHist ? '▾' : '▸'} 剧情变化时间线（${rec.history.length}）
+                        </button>
+                        ${
+                            showHist
+                                ? `<div class="stsc-history-list">${rec.history
+                                      .slice()
+                                      .reverse()
+                                      .map(
+                                          (h) => `
+                                    <div class="stsc-history-item">
+                                        <div><span class="stsc-history-floor">[第${(h.floor ?? 0) + 1}楼]</span>${escapeHtml(h.summary)}</div>
+                                        ${h.evidence ? `<div class="stsc-evidence">「${escapeHtml(h.evidence)}」</div>` : ''}
+                                    </div>`,
+                                      )
+                                      .join('')}</div>`
+                                : ''
+                        }
+                    `;
+                }
+
+                dynLayerHtml = `
+                    <div class="stsc-layer stsc-layer-dynamic">
+                        <div class="stsc-layer-title"><span>⚡ 当前现状与剧情演化</span></div>
+                        ${kvRows ? `<div class="stsc-kv-list">${kvRows}</div>` : ''}
+                        ${historyHtml}
+                    </div>
+                `;
+            }
+
+            // Layer 2: Static Original Lore / Base Summary
+            let staticLayerHtml = '';
+            const rawLoreContent = loreEntry?.content || '';
+            if (rawLoreContent) {
+                const { publicText, hiddenBlocks } = splitSpoilerContent(
+                    rawLoreContent,
+                    this.settings?.spoilerPatterns || '',
+                );
+                const showSpoiler = this.expandedSpoilers.has(rec.id);
+                const metaLabel = [loreEntry.bookName, loreEntry.comment]
+                    .filter(Boolean)
+                    .join(' · ');
+                staticLayerHtml = `
+                    <div class="stsc-layer">
+                        <div class="stsc-layer-title">
+                            <span>📖 原始${source === 'card' ? '角色卡设定' : '世界书介绍'}</span>
+                        </div>
+                        ${metaLabel ? `<div class="stsc-lore-meta">来源：${escapeHtml(metaLabel)}</div>` : ''}
+                        <div class="stsc-lore-content">${escapeHtml(publicText || '（此条目全部内容已被隐藏规则折叠）')}</div>
+                        ${
+                            hiddenBlocks.length
+                                ? `<button type="button" class="stsc-spoiler-btn" data-action="toggle-spoiler" data-id="${escapeHtml(rec.id)}">
+                                       ${showSpoiler ? '🔓 收起隐藏设定' : `🔒 展开隐藏设定（防剧透，共 ${hiddenBlocks.length} 处）`}
+                                   </button>
+                                   ${
+                                       showSpoiler
+                                           ? `<div class="stsc-spoiler-box">${escapeHtml(hiddenBlocks.join('\n\n---\n\n'))}</div>`
+                                           : ''
+                                   }`
+                                : ''
+                        }
+                    </div>
+                `;
+            } else if (rec.baseSummary) {
+                staticLayerHtml = `
+                    <div class="stsc-layer">
+                        <div class="stsc-layer-title"><span>📝 初始人物档案（${escapeHtml(CHAR_SOURCE_LABELS[source] || source)}）</span></div>
+                        <div class="stsc-lore-content">${escapeHtml(rec.baseSummary)}</div>
+                    </div>
+                `;
+            }
+
+            const isDynamicChar = source === 'dynamic' || source === 'note';
+            const actionsHtml = `
+                <div class="stsc-card-actions">
+                    <button type="button" class="stsc-mini-btn is-primary" data-action="open-edit-char" data-id="${escapeHtml(rec.id)}">编辑现状</button>
+                    <button type="button" class="stsc-mini-btn" data-action="open-merge-char" data-id="${escapeHtml(rec.id)}">合并档案</button>
+                    <button type="button" class="stsc-mini-btn" data-action="copy-char-lore" data-id="${escapeHtml(rec.id)}">复制世界书</button>
+                    ${
+                        isDynamicChar
+                            ? `<button type="button" class="stsc-mini-btn is-danger" data-action="delete-char" data-id="${escapeHtml(rec.id)}">删除</button>`
+                            : `<button type="button" class="stsc-mini-btn is-danger" data-action="ignore-char" data-id="${escapeHtml(rec.id)}">非人物/忽略</button>`
+                    }
+                </div>
+            `;
+
+            detailHtml = `<div class="stsc-card-detail">${aliasHtml}${dynLayerHtml}${staticLayerHtml}${actionsHtml}</div>`;
+        }
+
+        return `
+            <div class="stsc-card ${isPresent ? 'is-present' : ''} ${isExpanded ? 'is-expanded' : ''} ${isHighlighted ? 'is-highlighted' : ''}" data-char-card="${escapeHtml(rec.id)}">
+                <div class="stsc-card-head" data-action="toggle-char-card" data-id="${escapeHtml(rec.id)}">
+                    <div class="stsc-avatar">${escapeHtml(initial)}</div>
+                    <div class="stsc-card-head-main">
+                        <div class="stsc-card-title-row">
+                            <span class="stsc-char-name">${escapeHtml(rec.name)}</span>
+                            <span class="stsc-tag stsc-tag-${escapeHtml(source)}">${escapeHtml(CHAR_SOURCE_LABELS[source] || source)}</span>
+                            ${isPresent ? '<span class="stsc-tag stsc-tag-present">本楼</span>' : ''}
+                            ${dyn.status ? `<span class="stsc-tag stsc-tag-status">${escapeHtml(dyn.status)}</span>` : ''}
+                            ${hasDyn && !dyn.status ? '<span class="stsc-tag stsc-tag-evolved">已演化</span>' : ''}
+                        </div>
+                        ${previewParts.length ? `<div class="stsc-card-preview">${escapeHtml(previewParts.join(' · '))}</div>` : ''}
+                    </div>
+                    <span class="stsc-card-chevron">▸</span>
+                </div>
+                ${detailHtml}
+            </div>
+        `;
+    }
+
+    renderSchedulesBody(body) {
+        const all = this.snapshot?.schedules || [];
+        let list = all;
+        if (this.scheduleFilter === 'active') {
+            list = all.filter(
+                (s) =>
+                    s.status === SCHEDULE_STATUS.TENTATIVE ||
+                    s.status === SCHEDULE_STATUS.CONFIRMED,
+            );
+        } else if (this.scheduleFilter === 'done') {
+            list = all.filter((s) => s.status === SCHEDULE_STATUS.DONE);
+        } else if (this.scheduleFilter === 'cancelled') {
+            list = all.filter((s) => s.status === SCHEDULE_STATUS.CANCELLED);
+        }
+
+        // Sort: tentative/confirmed first (newest updated first), then done/cancelled
+        const statusOrder = {
+            [SCHEDULE_STATUS.CONFIRMED]: 0,
+            [SCHEDULE_STATUS.TENTATIVE]: 1,
+            [SCHEDULE_STATUS.DONE]: 2,
+            [SCHEDULE_STATUS.CANCELLED]: 3,
+        };
+        list = list.slice().sort((a, b) => {
+            const so = (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9);
+            if (so !== 0) return so;
+            return (b.updatedFloor ?? 0) - (a.updatedFloor ?? 0);
+        });
+
+        if (!list.length) {
+            body.innerHTML = `
+                <div class="stsc-empty">
+                    ${
+                        this.scheduleFilter === 'active'
+                            ? '当前没有待办或待确认的 User 日程。<br>剧情里出现约定、计划或他人邀约时，副 API 会自动提取记录。'
+                            : '该分类下暂无日程记录。'
+                    }
+                </div>
+            `;
+            return;
+        }
+
+        body.innerHTML = list.map((s) => this.renderScheduleCardHtml(s)).join('');
+    }
+
+    renderScheduleCardHtml(s) {
+        const statusLabel = SCHEDULE_STATUS_LABELS[s.status] || s.status;
+        const typeLabel = SCHEDULE_TYPE_LABELS[s.type] || '事项';
+        const timeDisplay =
+            s.resolved_time && s.time_text && s.resolved_time !== s.time_text
+                ? `${s.resolved_time}（${s.time_text}）`
+                : s.resolved_time || s.time_text || '时间待定';
+
+        const participantsHtml = s.participants?.length
+            ? `<div class="stsc-participants">
+                   ${s.participants
+                       .map(
+                           (p) =>
+                               `<button type="button" class="stsc-participant-chip" data-action="jump-to-char" data-name="${escapeHtml(p)}" title="点击查看 ${escapeHtml(p)} 的人物档案">👤 ${escapeHtml(p)}</button>`,
+                       )
+                       .join('')}
+               </div>`
+            : '';
+
+        let statusBtns = '';
+        if (s.status === SCHEDULE_STATUS.TENTATIVE) {
+            statusBtns = `
+                <button type="button" class="stsc-mini-btn is-success" data-action="sch-status" data-id="${escapeHtml(s.id)}" data-status="confirmed">✓ 确认约定</button>
+                <button type="button" class="stsc-mini-btn is-danger" data-action="sch-status" data-id="${escapeHtml(s.id)}" data-status="cancelled">拒绝/取消</button>
+            `;
+        } else if (s.status === SCHEDULE_STATUS.CONFIRMED) {
+            statusBtns = `
+                <button type="button" class="stsc-mini-btn is-success" data-action="sch-status" data-id="${escapeHtml(s.id)}" data-status="done">✓ 完成</button>
+                <button type="button" class="stsc-mini-btn" data-action="sch-status" data-id="${escapeHtml(s.id)}" data-status="cancelled">取消</button>
+            `;
+        } else {
+            statusBtns = `
+                <button type="button" class="stsc-mini-btn is-primary" data-action="sch-status" data-id="${escapeHtml(s.id)}" data-status="confirmed">↺ 恢复待办</button>
+            `;
+        }
+
+        return `
+            <div class="stsc-sch-card status-${escapeHtml(s.status)}">
+                <div class="stsc-sch-top">
+                    <div class="stsc-sch-title">${escapeHtml(s.title)}</div>
+                    <div class="stsc-sch-badges">
+                        <span class="stsc-tag stsc-tag-worldbook">${escapeHtml(typeLabel)}</span>
+                        <span class="stsc-tag stsc-status-${escapeHtml(s.status)}">${escapeHtml(statusLabel)}</span>
+                    </div>
+                </div>
+                <div class="stsc-sch-meta">
+                    <span>⏰ ${escapeHtml(timeDisplay)}</span>
+                    ${s.location ? `<span>📍 ${escapeHtml(s.location)}</span>` : ''}
+                    ${Number.isFinite(s.createdFloor) ? `<span>#${s.createdFloor + 1}楼</span>` : ''}
+                </div>
+                ${participantsHtml}
+                ${s.notes ? `<div class="stsc-sch-notes">${escapeHtml(s.notes)}</div>` : ''}
+                ${s.evidence ? `<div class="stsc-evidence">依据：「${escapeHtml(s.evidence)}」</div>` : ''}
+                <div class="stsc-card-actions">
+                    ${statusBtns}
+                    <button type="button" class="stsc-mini-btn" data-action="open-edit-sch" data-id="${escapeHtml(s.id)}">编辑</button>
+                    <button type="button" class="stsc-mini-btn is-danger" data-action="sch-delete" data-id="${escapeHtml(s.id)}">删除</button>
+                </div>
+            </div>
+        `;
+    }
+
+    renderFooter() {
+        const footer = this.root?.querySelector('[data-role="footer"]');
+        if (!footer) return;
+
+        if (this.activeTab === 'characters') {
+            const bookCount = this.loreIndex?.booksLoaded?.length || 0;
+            const entryCount = this.loreIndex?.entries?.length || 0;
+            footer.innerHTML = `
+                <span class="stsc-footer-info" title="${escapeHtml((this.loreIndex?.booksLoaded || []).join('、'))}">
+                    已索引 ${bookCount} 本世界书 · ${entryCount} 条词条
+                </span>
+                <button type="button" class="stsc-primary-btn" data-action="open-add-char">+ 新建人物</button>
+            `;
+        } else {
+            const total = (this.snapshot?.schedules || []).length;
+            footer.innerHTML = `
+                <span class="stsc-footer-info">共 ${total} 条记录 · 按楼层/Swipe 自动快照</span>
+                <button type="button" class="stsc-primary-btn" data-action="open-add-sch">+ 添加日程</button>
+            `;
+        }
+    }
+
+    jumpToCharacterByName(name) {
+        if (!name) return;
+        const norm = normalizeName(name);
+        let foundId = null;
+
+        // 1. Check tracked characters
+        for (const [id, rec] of Object.entries(this.snapshot?.characters || {})) {
+            if (
+                normalizeName(rec.name) === norm ||
+                (rec.aliases || []).some((a) => normalizeName(a) === norm)
+            ) {
+                foundId = id;
+                break;
+            }
+        }
+
+        // 2. Fallback: check all worldbook entries
+        let foundInAllLoreOnly = false;
+        if (!foundId) {
+            for (const entry of this.loreIndex?.entries || []) {
+                if (
+                    normalizeName(entry.name) === norm ||
+                    (entry.matchKeywords || []).some((k) => normalizeName(k) === norm)
+                ) {
+                    foundId = entry.id;
+                    foundInAllLoreOnly = true;
+                    break;
+                }
+            }
+        }
+
+        this.activeTab = 'characters';
+        this.searchQuery = foundId ? '' : name;
+        this.charFilter = foundInAllLoreOnly ? 'all_lore' : 'default';
+        if (foundId) {
+            this.expandedChars.add(foundId);
+            this.highlightedCharId = foundId;
+        }
+        this.render();
+
+        if (foundId) {
+            requestAnimationFrame(() => {
+                const card = this.root?.querySelector(
+                    `[data-char-card="${CSS.escape(foundId)}"]`,
+                );
+                card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+            setTimeout(() => {
+                if (this.highlightedCharId === foundId) {
+                    this.highlightedCharId = null;
+                    this.renderBody();
+                }
+            }, 2200);
+        } else {
+            this.showToast(`未找到「${name}」的档案，已为你搜索关键词`);
+        }
+    }
+
+    async handleCopyCharLore(id) {
+        const rec = this.snapshot?.characters?.[id];
+        const loreEntry = this.loreIndex?.byId?.[id];
+        const recordObj = rec || {
+            name: loreEntry?.name || id,
+            aliases: loreEntry?.keys || [],
+            dynamic: {},
+            history: [],
+        };
+        const text = formatCharacterForExport(recordObj, loreEntry?.content || '');
+        try {
+            await navigator.clipboard.writeText(text);
+            this.showToast(`已复制「${recordObj.name}」档案到剪贴板`);
+        } catch {
+            this.showToast('剪贴板写入失败，请检查浏览器权限');
+        }
+    }
+
+    openEditScheduleModal(id) {
+        const sch = (this.snapshot?.schedules || []).find((s) => s.id === id);
+        if (!sch) return;
+        this.modalState = { type: 'edit_schedule', data: { ...sch } };
+        this.renderModal();
+    }
+
+    openEditCharModal(id) {
+        const existing = this.snapshot?.characters?.[id];
+        const loreEntry = this.loreIndex?.byId?.[id];
+        const data = existing
+            ? { ...existing, dynamic: { ...(existing.dynamic || {}) } }
+            : loreEntry
+              ? {
+                    id: loreEntry.id,
+                    name: loreEntry.name,
+                    aliases: loreEntry.keys || [],
+                    source: loreEntry.source,
+                    baseSummary: '',
+                    dynamic: {},
+                }
+              : null;
+        if (!data) return;
+        this.modalState = { type: 'edit_char', data };
+        this.renderModal();
+    }
+
+    renderModal() {
+        const slot = this.root?.querySelector('[data-role="modal-slot"]');
+        if (!slot) return;
+        if (!this.modalState) {
+            slot.innerHTML = '';
+            return;
+        }
+
+        const { type, data } = this.modalState;
+        let inner = '';
+
+        if (type === 'add_schedule' || type === 'edit_schedule') {
+            const isEdit = type === 'edit_schedule';
+            inner = `
+                <div class="stsc-modal-title">
+                    <span>${isEdit ? '编辑 User 日程' : '手动添加 User 日程'}</span>
+                    <button type="button" class="stsc-icon-btn" data-action="close-modal">✕</button>
+                </div>
+                <div class="stsc-field">
+                    <label>事件标题 *</label>
+                    <input type="text" id="stsc-m-title" value="${escapeHtml(data.title || '')}" placeholder="例如：与橘栞去海边祭典" />
+                </div>
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>类型</label>
+                        <select id="stsc-m-type">
+                            ${Object.entries(SCHEDULE_TYPE_LABELS)
+                                .map(
+                                    ([k, v]) =>
+                                        `<option value="${k}" ${(data.type || 'appointment') === k ? 'selected' : ''}>${v}</option>`,
+                                )
+                                .join('')}
+                        </select>
+                    </div>
+                    <div class="stsc-field">
+                        <label>状态</label>
+                        <select id="stsc-m-status">
+                            ${Object.entries(SCHEDULE_STATUS_LABELS)
+                                .map(
+                                    ([k, v]) =>
+                                        `<option value="${k}" ${(data.status || 'confirmed') === k ? 'selected' : ''}>${v}</option>`,
+                                )
+                                .join('')}
+                        </select>
+                    </div>
+                </div>
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>时间说法</label>
+                        <input type="text" id="stsc-m-timetext" value="${escapeHtml(data.time_text || '')}" placeholder="例如：明晚 19:00" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>换算时间锚点</label>
+                        <input type="text" id="stsc-m-resolved" value="${escapeHtml(data.resolved_time || '')}" placeholder="例如：第4天 晚" />
+                    </div>
+                </div>
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>地点</label>
+                        <input type="text" id="stsc-m-location" value="${escapeHtml(data.location || '')}" placeholder="例如：汐见站前" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>约定对象（逗号分隔）</label>
+                        <input type="text" id="stsc-m-participants" value="${escapeHtml((data.participants || []).join('，'))}" placeholder="例如：橘栞，雾岛静" />
+                    </div>
+                </div>
+                <div class="stsc-field">
+                    <label>备注</label>
+                    <textarea id="stsc-m-notes" rows="2" placeholder="可选补充细节">${escapeHtml(data.notes || '')}</textarea>
+                </div>
+                <div class="stsc-modal-actions">
+                    <button type="button" class="stsc-mini-btn" data-action="close-modal">取消</button>
+                    <button type="button" class="stsc-primary-btn" data-action="submit-modal">保存</button>
+                </div>
+            `;
+        } else if (type === 'edit_char' || type === 'add_char') {
+            const isEdit = type === 'edit_char';
+            const dyn = data.dynamic || {};
+            inner = `
+                <div class="stsc-modal-title">
+                    <span>${isEdit ? `编辑「${escapeHtml(data.name)}」现状` : '手动新建人物档案'}</span>
+                    <button type="button" class="stsc-icon-btn" data-action="close-modal">✕</button>
+                </div>
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>人物名称 *</label>
+                        <input type="text" id="stsc-mc-name" value="${escapeHtml(data.name || '')}" placeholder="人物名字" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>别名/称呼（逗号分隔）</label>
+                        <input type="text" id="stsc-mc-aliases" value="${escapeHtml((data.aliases || []).join('，'))}" placeholder="昵称、头衔" />
+                    </div>
+                </div>
+                ${
+                    !isEdit || data.source === 'dynamic' || data.source === 'note'
+                        ? `<div class="stsc-field">
+                               <label>基础设定简介</label>
+                               <textarea id="stsc-mc-summary" rows="2" placeholder="未在世界书里的基础人物背景">${escapeHtml(data.baseSummary || '')}</textarea>
+                           </div>`
+                        : ''
+                }
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>当前身份</label>
+                        <input type="text" id="stsc-mc-identity" value="${escapeHtml(dyn.identity || '')}" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>当前年龄</label>
+                        <input type="text" id="stsc-mc-age" value="${escapeHtml(dyn.age || '')}" />
+                    </div>
+                </div>
+                <div class="stsc-field">
+                    <label>当前外貌特征变化</label>
+                    <input type="text" id="stsc-mc-appearance" value="${escapeHtml(dyn.appearance || '')}" placeholder="如：剪短发、左肩留疤等" />
+                </div>
+                <div class="stsc-field-row">
+                    <div class="stsc-field">
+                        <label>与 User 关系</label>
+                        <input type="text" id="stsc-mc-relationship" value="${escapeHtml(dyn.relationship || '')}" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>当前状态</label>
+                        <input type="text" id="stsc-mc-status" value="${escapeHtml(dyn.status || '')}" placeholder="如：重伤、失踪、热恋" />
+                    </div>
+                </div>
+                <div class="stsc-field">
+                    <label>当前去向 / 备注</label>
+                    <input type="text" id="stsc-mc-location" value="${escapeHtml(dyn.location || '')}" placeholder="位置或当前动向" />
+                </div>
+                <div class="stsc-field">
+                    <label>追加一条剧情变化记录（可选）</label>
+                    <input type="text" id="stsc-mc-milestone" value="" placeholder="留空则不追加时间线" />
+                </div>
+                <div class="stsc-modal-actions">
+                    <button type="button" class="stsc-mini-btn" data-action="close-modal">取消</button>
+                    <button type="button" class="stsc-primary-btn" data-action="submit-modal">保存</button>
+                </div>
+            `;
+        } else if (type === 'merge_char') {
+            const fromRec = this.snapshot?.characters?.[data.fromId];
+            const candidates = [];
+            const seen = new Set([data.fromId]);
+            for (const c of Object.values(this.snapshot?.characters || {})) {
+                if (seen.has(c.id)) continue;
+                seen.add(c.id);
+                candidates.push({ id: c.id, label: `${c.name}（${CHAR_SOURCE_LABELS[c.source] || c.source}）` });
+            }
+            for (const e of this.loreIndex?.entries || []) {
+                if (seen.has(e.id)) continue;
+                seen.add(e.id);
+                candidates.push({ id: e.id, label: `${e.name}（未出场·世界书）` });
+            }
+
+            inner = `
+                <div class="stsc-modal-title">
+                    <span>合并「${escapeHtml(fromRec?.name || data.fromId)}」到已有角色</span>
+                    <button type="button" class="stsc-icon-btn" data-action="close-modal">✕</button>
+                </div>
+                <div class="stsc-field">
+                    <label>将此档案的别名、剧情变化与日程关联并入：</label>
+                    <select id="stsc-mm-target">
+                        ${candidates
+                            .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)}</option>`)
+                            .join('')}
+                    </select>
+                </div>
+                <div class="stsc-modal-actions">
+                    <button type="button" class="stsc-mini-btn" data-action="close-modal">取消</button>
+                    <button type="button" class="stsc-primary-btn" data-action="submit-modal" ${candidates.length ? '' : 'disabled'}>确认合并</button>
+                </div>
+            `;
+        } else if (type === 'edit_time') {
+            inner = `
+                <div class="stsc-modal-title">
+                    <span>修改当前剧情时间锚点</span>
+                    <button type="button" class="stsc-icon-btn" data-action="close-modal">✕</button>
+                </div>
+                <div class="stsc-field">
+                    <label>当前剧情日期 / 时间</label>
+                    <input type="text" id="stsc-mt-time" value="${escapeHtml(data.storyTime || '')}" placeholder="例如：第3天 周五 20:30" />
+                </div>
+                <div class="stsc-modal-actions">
+                    <button type="button" class="stsc-mini-btn" data-action="close-modal">取消</button>
+                    <button type="button" class="stsc-primary-btn" data-action="submit-modal">保存</button>
+                </div>
+            `;
+        }
+
+        slot.innerHTML = `<div class="stsc-modal-overlay"><div class="stsc-modal">${inner}</div></div>`;
+    }
+
+    handleModalSubmit() {
+        if (!this.modalState) return;
+        const { type, data } = this.modalState;
+        const val = (id) => (this.root.querySelector(`#${id}`)?.value || '').trim();
+
+        if (type === 'add_schedule' || type === 'edit_schedule') {
+            const title = val('stsc-m-title');
+            if (!title) {
+                this.showToast('请填写日程标题');
+                return;
+            }
+            const participants = val('stsc-m-participants')
+                .split(/[,，、;；]/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+            const payload = {
+                id: type === 'edit_schedule' ? data.id : generateId('sch'),
+                title,
+                type: val('stsc-m-type') || 'appointment',
+                status: val('stsc-m-status') || SCHEDULE_STATUS.CONFIRMED,
+                time_text: val('stsc-m-timetext'),
+                resolved_time: val('stsc-m-resolved'),
+                location: val('stsc-m-location'),
+                participants,
+                notes: val('stsc-m-notes'),
+                evidence: data.evidence || '',
+            };
+            this.modalState = null;
+            this.renderModal();
+            this.cb.onSaveSchedule?.(payload, type === 'edit_schedule');
+        } else if (type === 'edit_char' || type === 'add_char') {
+            const name = val('stsc-mc-name');
+            if (!name) {
+                this.showToast('请填写人物名称');
+                return;
+            }
+            const aliases = val('stsc-mc-aliases')
+                .split(/[,，、;；]/)
+                .map((s) => s.trim())
+                .filter((a) => a && normalizeName(a) !== normalizeName(name));
+            const payload = {
+                id: type === 'edit_char' ? data.id : generateId('dyn'),
+                name,
+                aliases,
+                baseSummary: this.root.querySelector('#stsc-mc-summary')
+                    ? val('stsc-mc-summary')
+                    : data.baseSummary || '',
+                dynamic: {
+                    identity: val('stsc-mc-identity'),
+                    age: val('stsc-mc-age'),
+                    appearance: val('stsc-mc-appearance'),
+                    relationship: val('stsc-mc-relationship'),
+                    status: val('stsc-mc-status'),
+                    location: val('stsc-mc-location'),
+                    notes: data.dynamic?.notes || '',
+                },
+                newMilestone: val('stsc-mc-milestone'),
+            };
+            this.modalState = null;
+            this.renderModal();
+            this.cb.onSaveCharacter?.(payload, type === 'edit_char');
+        } else if (type === 'merge_char') {
+            const intoId = val('stsc-mm-target');
+            if (!intoId) return;
+            this.modalState = null;
+            this.renderModal();
+            this.cb.onMergeCharacter?.(data.fromId, intoId);
+        } else if (type === 'edit_time') {
+            const storyTime = val('stsc-mt-time');
+            this.modalState = null;
+            this.renderModal();
+            this.cb.onSaveStoryTime?.(storyTime);
+        }
+    }
+}

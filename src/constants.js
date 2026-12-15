@@ -1,0 +1,106 @@
+export const MODULE_NAME = 'st_fanshu_helper';
+export const EXTENSION_PROMPT_KEY = 'st_fanshu_helper_schedule';
+
+export const SCHEDULE_STATUS = Object.freeze({
+    TENTATIVE: 'tentative',
+    CONFIRMED: 'confirmed',
+    DONE: 'done',
+    CANCELLED: 'cancelled',
+});
+
+export const SCHEDULE_STATUS_LABELS = Object.freeze({
+    tentative: '待确认',
+    confirmed: '已约定',
+    done: '已完成',
+    cancelled: '已取消',
+});
+
+export const SCHEDULE_TYPE_LABELS = Object.freeze({
+    appointment: '约定',
+    task: '计划',
+    deadline: '截止',
+    invitation: '邀约',
+});
+
+export const CHAR_SOURCE_LABELS = Object.freeze({
+    worldbook: '世界书',
+    card: '角色卡',
+    note: '注释/设定',
+    dynamic: '剧情新建',
+});
+
+export const DYNAMIC_FIELD_LABELS = Object.freeze({
+    identity: '当前身份',
+    appearance: '外貌特征',
+    age: '当前年龄',
+    relationship: '与User关系',
+    status: '当前状态',
+    location: '当前去向',
+    notes: '补充备注',
+});
+
+export const DEFAULT_SETTINGS = Object.freeze({
+    enabled: true,
+    autoAnalyze: true,
+    autoLocalScan: true,
+
+    // Secondary API mode: 'custom' (OpenAI-compatible endpoint) | 'profile' (ST Connection Manager)
+    apiMode: 'custom',
+    customApi: {
+        baseUrl: '',
+        apiKey: '',
+        model: '',
+        temperature: 0.2,
+        maxTokens: 1800,
+        timeoutMs: 45000,
+    },
+    profileId: '',
+
+    // Floating drawer UI
+    dockSide: 'right',
+    handleTopPercent: 42,
+    drawerWidth: 390,
+    showBadgeCount: true,
+
+    // Extraction & filtering behavior
+    contextTurns: 2,
+    maxMessageChars: 4200,
+    allowAutoCreateNpc: true,
+    trackCharacterChanges: true,
+    stripTagsRegex:
+        '<think>[\\s\\S]*?<\\/think>|<thinking>[\\s\\S]*?<\\/thinking>|<details[\\s\\S]*?<\\/details>|<style[\\s\\S]*?<\\/style>|<script[\\s\\S]*?<\\/script>|<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>',
+    spoilerPatterns:
+        '(?:<secret>[\\s\\S]*?<\\/secret>|<hidden>[\\s\\S]*?<\\/hidden>|(?:\\[隐藏[^\\]]*\\]|【隐藏[^】]*】)[^\\n]*(?:\\n(?!(?:\\[|【|#)).*)*)',
+    loreIncludeFilter: '',
+    loreExcludeFilter:
+        '(?:规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|System|Rule|Style|Prompt|MVU|Format|Template)',
+
+    // Optional main prompt injection (OFF by default -> 0 main API tokens)
+    injectScheduleToMain: false,
+    injectDepth: 2,
+
+    // Per-character ignored worldbook entries: { [charScopeKey]: string[] }
+    ignoredLoreByChar: {},
+});
+
+/**
+ * Deep merge defaults with saved settings safely.
+ * @param {object} saved
+ * @returns {object}
+ */
+export function mergeSettings(saved) {
+    const src = saved && typeof saved === 'object' ? saved : {};
+    return {
+        ...DEFAULT_SETTINGS,
+        ...src,
+        customApi: {
+            ...DEFAULT_SETTINGS.customApi,
+            ...(src.customApi && typeof src.customApi === 'object' ? src.customApi : {}),
+        },
+        ignoredLoreByChar: {
+            ...(src.ignoredLoreByChar && typeof src.ignoredLoreByChar === 'object'
+                ? src.ignoredLoreByChar
+                : {}),
+        },
+    };
+}
