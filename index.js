@@ -435,30 +435,38 @@ async function onLoreOrCharUpdated() {
    Settings Panel Wiring
    ========================================================================== */
 
-function populateModelSelect(models, currentModel) {
-    const select = document.getElementById('stsc_model_select');
-    if (!select) return;
+function renderModelPickerList(models, currentModel, filterText = '') {
+    const toggleBtn = document.getElementById('stsc_toggle_models');
+    const listEl = document.getElementById('stsc_model_list');
     const list = Array.isArray(models) ? models : [];
-    if (!list.length) {
-        select.style.display = 'none';
-        select.innerHTML = '';
+
+    if (toggleBtn) {
+        if (list.length) {
+            toggleBtn.style.display = '';
+            toggleBtn.textContent = `选模型 (${list.length})`;
+        } else {
+            toggleBtn.style.display = 'none';
+        }
+    }
+
+    if (!listEl) return;
+    const q = String(filterText || '').trim().toLowerCase();
+    const filtered = q ? list.filter((m) => m.toLowerCase().includes(q)) : list;
+
+    if (!filtered.length) {
+        listEl.innerHTML = `<div class="stsc-model-empty">${q ? '没有匹配该关键词的模型' : '暂无拉取到的模型'}</div>`;
         return;
     }
 
-    select.innerHTML = '';
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = `— 点击选择已拉取的模型（共 ${list.length} 个）—`;
-    select.appendChild(placeholder);
-
-    for (const m of list) {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        select.appendChild(opt);
+    listEl.innerHTML = '';
+    for (const m of filtered) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `stsc-model-item${m === currentModel ? ' is-selected' : ''}`;
+        btn.dataset.model = m;
+        btn.textContent = m === currentModel ? `✓ ${m}` : m;
+        listEl.appendChild(btn);
     }
-    select.value = list.includes(currentModel) ? currentModel : '';
-    select.style.display = '';
 }
 
 function populateProfileSelect(context, settings) {
@@ -509,7 +517,8 @@ function syncSettingsControlsFromState() {
     setValue('stsc_temperature', s.customApi.temperature);
     setValue('stsc_max_tokens', s.customApi.maxTokens);
 
-    populateModelSelect(s.customApi.cachedModels || [], s.customApi.model || '');
+    const filterVal = document.getElementById('stsc_model_filter')?.value || '';
+    renderModelPickerList(s.customApi.cachedModels || [], s.customApi.model || '', filterVal);
     populateProfileSelect(context, s);
 
     const customBlock = document.getElementById('stsc_custom_api_block');
@@ -657,14 +666,41 @@ async function mountSettingsPanel() {
         persistSettings();
     };
 
-    document.getElementById('stsc_model_select')?.addEventListener('change', (e) => {
-        const picked = e.target.value.trim();
+    const pickerEl = document.getElementById('stsc_model_picker');
+    const filterEl = document.getElementById('stsc_model_filter');
+    const listEl = document.getElementById('stsc_model_list');
+
+    document.getElementById('stsc_toggle_models')?.addEventListener('click', () => {
+        if (!pickerEl) return;
+        const willOpen = pickerEl.style.display === 'none';
+        pickerEl.style.display = willOpen ? '' : 'none';
+        if (willOpen) {
+            const s = getSettings();
+            renderModelPickerList(s.customApi.cachedModels || [], s.customApi.model || '', filterEl?.value || '');
+        }
+    });
+
+    document.getElementById('stsc_close_picker')?.addEventListener('click', () => {
+        if (pickerEl) pickerEl.style.display = 'none';
+    });
+
+    filterEl?.addEventListener('input', () => {
+        const s = getSettings();
+        renderModelPickerList(s.customApi.cachedModels || [], s.customApi.model || '', filterEl.value || '');
+    });
+
+    listEl?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.stsc-model-item');
+        if (!btn) return;
+        const picked = (btn.dataset.model || '').trim();
         if (!picked) return;
         const s = getSettings();
         s.customApi.model = picked;
         const modelInput = document.getElementById('stsc_model');
         if (modelInput) modelInput.value = picked;
         persistSettings();
+        renderModelPickerList(s.customApi.cachedModels || [], picked, filterEl?.value || '');
+        if (pickerEl) pickerEl.style.display = 'none';
         showTestMsg(true, `已选中副模型：${picked}`);
     });
 
@@ -674,16 +710,20 @@ async function mountSettingsPanel() {
         showTestMsg(true, '正在拉取模型列表...');
         try {
             const models = await fetchCustomModels(s.customApi);
-            s.customApi.cachedModels = models.slice(0, 400);
+            s.customApi.cachedModels = models.slice(0, 500);
             if (!s.customApi.model && models.length) {
                 s.customApi.model = models[0];
             }
             persistSettings();
+            if (filterEl) filterEl.value = '';
             syncSettingsControlsFromState();
+            if (pickerEl && models.length) {
+                pickerEl.style.display = '';
+            }
             showTestMsg(
                 true,
                 models.length
-                    ? `拉取成功，共 ${models.length} 个模型，请点击输入框下方的下拉框选择`
+                    ? `拉取成功，共 ${models.length} 个模型！已在下方直接展开列表，可搜索并点击选择`
                     : '接口返回成功，但模型列表为空，请手动输入模型名',
             );
         } catch (err) {

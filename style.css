@@ -1061,3 +1061,90 @@
     background: rgba(251, 113, 133, 0.14);
     color: #fda4af;
 }
+
+.stsc-settings .stsc-model-picker {
+    margin-top: 8px;
+    border-radius: 9px;
+    border: 1px solid rgba(110, 168, 254, 0.45);
+    background: #171b26;
+    color: #eef1f7;
+    overflow: hidden;
+}
+
+.stsc-settings .stsc-model-picker-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    background: #1f2433;
+}
+
+.stsc-settings .stsc-model-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #0f131c;
+    color: #eef1f7;
+    font-size: 12.5px;
+    outline: none;
+}
+
+.stsc-settings .stsc-model-close {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #dbe1ee;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.stsc-settings .stsc-model-list {
+    max-height: 220px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: 4px;
+}
+
+.stsc-settings .stsc-model-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    margin: 2px 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #e5eaf5;
+    font-size: 12.5px;
+    line-height: 1.35;
+    word-break: break-all;
+    cursor: pointer;
+}
+
+.stsc-settings .stsc-model-item:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.stsc-settings .stsc-model-item.is-selected {
+    background: rgba(110, 168, 254, 0.22);
+    color: #93c5fd;
+    font-weight: 700;
+}
+
+.stsc-settings .stsc-model-empty {
+    padding: 14px 10px;
+    text-align: center;
+    font-size: 12px;
+    color: #9aa4b8;
+}
