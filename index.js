@@ -19,6 +19,7 @@ import {
 } from './src/state.js';
 import {
     buildLoreIndex,
+    findAllLoreEntriesForCharacter,
     scanTextLocally,
     touchLoreCharacterInSnapshot,
 } from './src/lorebook.js';
@@ -29,6 +30,7 @@ import {
     getConnectionProfiles,
     isSecondaryApiReady,
     runSecondaryAnalysis,
+    synthesizeCharacterProfile,
     testSecondaryApiConnection,
 } from './src/secondaryApi.js';
 import { CompanionUI } from './src/ui.js';
@@ -296,6 +298,11 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
         if (stats.deltas) summaryParts.push(`${stats.deltas}演化`);
         const suffix = summaryParts.length ? ` (${summaryParts.join('/')})` : '';
         ui?.setStatus('ok', `已同步 #${targetIndex + 1}楼${suffix}`, null);
+
+        // Background: auto-structurize newly encountered characters (up to 3 per turn)
+        if (settings.autoStructurizeLore !== false) {
+            autoStructurizePresentCharacters(latestContext, mergedSnap, myToken, startChatId);
+        }
     } catch (err) {
         if (myToken !== runToken) return;
         const msg = err?.message || String(err);
@@ -309,6 +316,164 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
             activeAbortController = null;
         }
     }
+}
+
+/**
+ * Background auto-structurization for newly present characters lacking structuredProfile.
+ */
+async function autoStructurizePresentCharacters(context, snap, expectedToken, startChatId) {
+    const settings = getSettings();
+    if (!isSecondaryApiReady(context, settings).ready) return;
+
+    const candidates = (snap.presentIds || [])
+        .map((id) => snap.characters?.[id])
+        .filter((c) => c && !c.structuredProfile)
+        .slice(0, 3);
+
+    for (const rec of candidates) {
+        if (runToken !== expectedToken || getChatIdentity(getContextSafe()) !== startChatId) {
+            return;
+        }
+        const related = findAllLoreEntriesForCharacter(rec, loreIndex);
+        if (!related.length) continue;
+        try {
+            const profile = await synthesizeCharacterProfile({
+                context: getContextSafe(),
+                settings,
+                character: rec,
+                relatedEntries: related,
+            });
+            if (runToken !== expectedToken || getChatIdentity(getContextSafe()) !== startChatId) {
+                return;
+            }
+            await mutateTipSnapshot(getContextSafe(), (curSnap) => {
+                if (curSnap.characters?.[rec.id]) {
+                    curSnap.characters[rec.id].structuredProfile = profile;
+                }
+            });
+            refreshUiFromState(false);
+        } catch (err) {
+            console.warn('[st-fanshu-helper] Auto-structurize skipped for', rec.name, err);
+        }
+    }
+}
+
+/**
+ * Refresh & synthesize structured worldbook profile for one character (preserves dynamic & history).
+ */
+async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
+    const context = getContextSafe();
+    const settings = getSettings();
+    if (!context) return false;
+
+    if (!loreIndex) await rebuildLoreIndex();
+    const snap = getActiveSnapshot(context);
+    const loreEntry = loreIndex?.byId?.[charId];
+    const rec =
+        snap.characters?.[charId] ||
+        (loreEntry
+            ? {
+                  id: loreEntry.id,
+                  name: loreEntry.name,
+                  aliases: loreEntry.keys || [],
+                  source: loreEntry.source,
+                  baseSummary: '',
+              }
+            : null);
+
+    if (!rec) {
+        if (!silent) ui?.showToast('未找到该角色档案');
+        return false;
+    }
+
+    const readiness = isSecondaryApiReady(context, settings);
+    if (!readiness.ready) {
+        if (!silent) ui?.showToast(`请先点右上角 ⚙️ 配置副 API：${readiness.reason}`);
+        return false;
+    }
+
+    const related = findAllLoreEntriesForCharacter(rec, loreIndex);
+    if (!related.length && !rec.baseSummary) {
+        if (!silent) ui?.showToast(`世界书中未找到「${rec.name}」的设定词条`);
+        return false;
+    }
+
+    ui?.setCharRefreshing(charId, true);
+    try {
+        const profile = await synthesizeCharacterProfile({
+            context,
+            settings,
+            character: rec,
+            relatedEntries: related,
+        });
+        const tip = getChatTip(context);
+        await mutateTipSnapshot(context, (curSnap) => {
+            curSnap.characters = curSnap.characters || {};
+            if (!curSnap.characters[charId] && loreEntry) {
+                touchLoreCharacterInSnapshot(curSnap, loreEntry, Math.max(0, tip.msgIndex));
+            }
+            if (curSnap.characters[charId]) {
+                curSnap.characters[charId].structuredProfile = profile;
+                // Keep aliases enriched from aggregated worldbook entries
+                const extraAliases = related.flatMap((e) => e.keys || []);
+                if (extraAliases.length) {
+                    const merged = new Set([
+                        ...(curSnap.characters[charId].aliases || []),
+                        ...extraAliases,
+                    ]);
+                    merged.delete(curSnap.characters[charId].name);
+                    curSnap.characters[charId].aliases = Array.from(merged).slice(0, 12);
+                }
+            }
+        });
+        refreshUiFromState(false);
+        if (!silent) {
+            ui?.showToast(
+                `已刷新「${rec.name}」档案（整合 ${related.length || 1} 条设定）`,
+            );
+        }
+        return true;
+    } catch (err) {
+        console.warn('[st-fanshu-helper] Refresh profile failed:', err);
+        if (!silent) ui?.showToast(`刷新失败：${err?.message || err}`);
+        return false;
+    } finally {
+        ui?.setCharRefreshing(charId, false);
+    }
+}
+
+/**
+ * Batch refresh all tracked characters in current chat against latest worldbooks.
+ */
+async function refreshAllCharacterProfiles() {
+    const context = getContextSafe();
+    const settings = getSettings();
+    if (!context) return;
+
+    const readiness = isSecondaryApiReady(context, settings);
+    if (!readiness.ready) {
+        ui?.showToast(`请先点右上角 ⚙️ 配置副 API：${readiness.reason}`);
+        return;
+    }
+
+    await rebuildLoreIndex();
+    const visibleChars = ui?.getVisibleTrackedCharacters?.() || [];
+    if (!visibleChars.length) {
+        ui?.showToast('当前没有可重刷的已遇人物');
+        return;
+    }
+
+    let okCount = 0;
+    const total = visibleChars.length;
+    ui?.setStatus('loading', `重刷人物档案 0/${total}...`, null);
+    for (let i = 0; i < total; i++) {
+        const c = visibleChars[i];
+        ui?.setStatus('loading', `重刷档案 ${i + 1}/${total} (${c.name})...`, null);
+        const ok = await refreshSingleCharacterProfile(c.id, { silent: true });
+        if (ok) okCount++;
+    }
+    ui?.setStatus('ok', `已重刷 ${okCount}/${total} 位人物`, null);
+    ui?.showToast(`重刷完成：成功整理 ${okCount}/${total} 位人物的世界书档案`);
 }
 
 /**
@@ -516,6 +681,8 @@ function syncSettingsControlsFromState() {
     setChecked('stsc_allow_auto_npc', s.allowAutoCreateNpc);
     setChecked('stsc_track_changes', s.trackCharacterChanges);
     setChecked('stsc_smart_filter', s.smartFilterNonChar !== false);
+    setChecked('stsc_auto_structurize', s.autoStructurizeLore !== false);
+    setValue('stsc_profile_view', s.charProfileView || 'structured');
 
     setValue('stsc_api_mode', s.apiMode);
     setValue('stsc_base_url', s.customApi.baseUrl);
@@ -550,7 +717,7 @@ const SETTINGS_PANEL_HTML = `
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.5)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.2.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -578,8 +745,19 @@ const SETTINGS_PANEL_HTML = `
                 </label>
                 <label class="checkbox_label" for="stsc_smart_filter">
                     <input id="stsc_smart_filter" type="checkbox" />
-                    <span>智能过滤非人物世界书（自动排除心理分析/好感阶段/剧情事件/规则/场景等）</span>
+                    <span>智能过滤非人物世界书（自动排除重要角色总表/心理分析/好感阶段/规则/场景等）</span>
                 </label>
+                <label class="checkbox_label" for="stsc_auto_structurize">
+                    <input id="stsc_auto_structurize" type="checkbox" />
+                    <span>新人物出场时自动整理世界书档案（身世 / 背景 / 关系分栏视图）</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_profile_view">默认人物介绍视图</label>
+                    <select id="stsc_profile_view" class="text_pole">
+                        <option value="structured">✨ 整理版分栏（身份 / 外貌 / 性格 / 身世背景 / 人物关系）</option>
+                        <option value="raw">📄 世界书原文（聚合该角色全部相关词条）</option>
+                    </select>
+                </div>
             </div>
 
             <div class="stsc-settings-group">
@@ -754,6 +932,12 @@ async function mountSettingsPanel() {
         await rebuildLoreIndex();
         refreshUiFromState(false);
     });
+    bindCheckbox('stsc_auto_structurize', 'autoStructurizeLore');
+    bindInput(
+        'stsc_profile_view',
+        (s, v) => (s.charProfileView = v === 'raw' ? 'raw' : 'structured'),
+        () => refreshUiFromState(false),
+    );
     bindCheckbox('stsc_show_badge', 'showBadgeCount', (s) => ui?.applySettings(s));
     bindCheckbox('stsc_inject_main', 'injectScheduleToMain', () => {
         syncMainPromptInjection(getContextSafe(), getActiveSnapshot(getContextSafe()));
@@ -1049,6 +1233,13 @@ function createUiInstance() {
             }
             await rebuildLoreIndex();
             await analyzeFloor(tip.msgIndex, tip.swipeId, { forceApi: true });
+        },
+        async onRefreshCharacterProfile(charId) {
+            await rebuildLoreIndex();
+            await refreshSingleCharacterProfile(charId, { silent: false });
+        },
+        async onRefreshAllProfiles() {
+            await refreshAllCharacterProfiles();
         },
         async onIgnoreCharacter(id, ignore) {
             const context = getContextSafe();

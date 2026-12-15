@@ -39,6 +39,14 @@ export const DYNAMIC_FIELD_LABELS = Object.freeze({
     notes: '补充备注',
 });
 
+export const PROFILE_SECTION_LABELS = Object.freeze({
+    identity: '📌 身份与基础',
+    appearance: '👤 外貌特征',
+    personality: '💫 性格特点',
+    background: '📜 身世与背景',
+    relationships: '🕸️ 人物关系',
+});
+
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
     autoAnalyze: true,
@@ -68,13 +76,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
     allowAutoCreateNpc: true,
     trackCharacterChanges: true,
     smartFilterNonChar: true,
+    charProfileView: 'structured',
+    autoStructurizeLore: true,
     stripTagsRegex:
         '<think>[\\s\\S]*?<\\/think>|<thinking>[\\s\\S]*?<\\/thinking>|<details[\\s\\S]*?<\\/details>|<style[\\s\\S]*?<\\/style>|<script[\\s\\S]*?<\\/script>|<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>',
     spoilerPatterns:
         '(?:<secret>[\\s\\S]*?<\\/secret>|<hidden>[\\s\\S]*?<\\/hidden>|(?:\\[隐藏[^\\]]*\\]|【隐藏[^】]*】)[^\\n]*(?:\\n(?!(?:\\[|【|#)).*)*)',
     loreIncludeFilter: '',
     loreExcludeFilter:
-        '(?:心理分析|心理描写|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|好感|阶段|攻略|事件|剧情|支线|触发|结局|台词|语录|对话示例|说话方式|口癖|日记|回忆|规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|指南|手册|注意事项|世界观|地图|地点|建筑|场景|总表|百科|物品|道具|技能|立绘|生图|画风|CG|NSFW|R18|System|Rule|Style|Prompt|MVU|Format|Template|Analysis|Psychology|Guide|Stage|Event)',
+        '(?:重要角色表?|角色总?表|角色总览|角色列表|人物总?表|人物总览|人物列表|登场人物|关系总?表|心理分析|心理描写|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|好感|阶段|攻略|事件|剧情|支线|触发|结局|台词|语录|对话示例|说话方式|口癖|日记|回忆|规则|系统|文风|语言规范|格式|状态栏|提示词|模板|变量|指令|写作|输出要求|指南|手册|注意事项|世界观|地图|地点|建筑|场景|总表|百科|物品|道具|技能|立绘|生图|画风|CG|NSFW|R18|System|Rule|Style|Prompt|MVU|Format|Template|Analysis|Psychology|Guide|Stage|Event|Roster)',
 
     // Optional main prompt injection (OFF by default -> 0 main API tokens)
     injectScheduleToMain: false,

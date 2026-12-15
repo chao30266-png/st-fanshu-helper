@@ -6,6 +6,8 @@ import {
     generateId,
     normalizeName,
     resolveOpenAiEndpoints,
+    sanitizeLoreForDisplay,
+    splitSpoilerContent,
     truncateText,
 } from './utils.js';
 import { findCharacterIdByName, touchLoreCharacterInSnapshot } from './lorebook.js';
@@ -391,7 +393,8 @@ ${userPersona ? `- User 设定摘要：${userPersona}` : ''}
 
 ## 三、人物识别、动态建档与演化规则
 1. confirmed_present_ids：从 local_candidates、tracked_roster、untracked_lore_roster 中选出**最新楼层实际出场或被重点提及的真正「人物身份/人设档案」ID**。
-2. rejected_non_character_ids：从 local_candidates 中严格剔除**所有不属于「人物身份档案」的词条 ID**，包括：
+2. rejected_non_character_ids：从 local_candidates 中严格剔除**所有不属于「单个具体人物身份档案」的词条 ID**，包括：
+   - 多人合集总表（如《重要角色表》《人物总览》《登场人物列表》《关系总表》——请勿把总表当成单个角色！）
    - 角色的附属分析/机制/攻略类词条（如《XXX的心理分析》《XXX内心独白》《XXX好感阶段》《XXX行为逻辑》《XXX台词示例》《XXX剧情事件》《XXX日记/回忆》——即便标题包含人名也不是人物简介，必须剔除！）
    - 地点、场景、建筑、组织规则、世界观总表、物品道具、文风规范、状态栏模板、思维链指令等。
 3. alias_matches：若最新楼层用简称/外号/头衔提到已知人物（local_candidates 未命中），输出 { "id", "matched_alias" }。
@@ -867,6 +870,109 @@ export function applyAnalysisResult({
 
     snap.presentIds = Array.from(presentSet);
     return { snapshot: snap, stats };
+}
+
+/**
+ * Synthesize a clean, structured 5-section character encyclopedia profile
+ * (身份 / 外貌 / 性格 / 身世背景 / 人物关系 + optional 隐藏设定)
+ * from ALL worldbook entries associated with a character.
+ *
+ * @param {object} params
+ * @param {object} params.context
+ * @param {object} params.settings
+ * @param {object} params.character
+ * @param {object[]} params.relatedEntries
+ * @param {AbortSignal} [params.signal]
+ * @returns {Promise<object>}
+ */
+export async function synthesizeCharacterProfile({
+    context,
+    settings,
+    character,
+    relatedEntries = [],
+    signal,
+}) {
+    const userName = String(context?.name1 || 'User').trim();
+    const spoilerPattern = settings?.spoilerPatterns || '';
+
+    const sourceSections = [];
+    const sourceBooks = new Set();
+
+    for (const entry of relatedEntries) {
+        if (!entry?.content) continue;
+        if (entry.bookName) sourceBooks.add(entry.bookName);
+        const { publicText, hiddenBlocks } = splitSpoilerContent(entry.content, spoilerPattern);
+        const cleanPub = sanitizeLoreForDisplay(publicText, userName);
+        const cleanHid = hiddenBlocks
+            .map((b) => sanitizeLoreForDisplay(b, userName))
+            .filter(Boolean)
+            .join('\n');
+        let block = `【词条：${entry.comment || entry.name}（来源：${entry.bookName || '世界书'}）】\n${cleanPub}`;
+        if (cleanHid) {
+            block += `\n[原文隐藏设定段]\n${cleanHid}`;
+        }
+        sourceSections.push(block);
+    }
+
+    if (!sourceSections.length && character?.baseSummary) {
+        sourceSections.push(`【现有简介】\n${sanitizeLoreForDisplay(character.baseSummary, userName)}`);
+    }
+
+    const combinedSource = truncateText(sourceSections.join('\n\n---\n\n'), 6500);
+    if (!combinedSource.trim()) {
+        throw new Error(`未在世界书中找到「${character?.name || '该角色'}」的相关设定内容`);
+    }
+
+    const systemPrompt = `你是互动小说角色档案整理助手。请根据给定的原始世界书资料，把角色「${character.name}」的设定整理成**排版清爽、分栏明确、绝对忠于原文**的 JSON 档案。
+
+严格要求：
+1. 只能输出唯一合法 JSON 对象，不要输出任何额外文字。
+2. 严禁编造原文中不存在的设定；某栏位原文未提及则返回空字符串 ""。
+3. 严禁把所有字挤成一大段！每一栏用清晰的短句或 "- 项：说明" 换行分行书写，方便手机端阅读。
+4. 若原文包含多个人物信息，只提取与「${character.name}」直接相关的内容。
+5. 若原文标注了 [原文隐藏设定段] 或明确写了隐藏秘密/剧透，请单独归入 secrets 栏，不要混入公开栏位。
+
+输出 JSON 格式：
+{
+  "identity": "年龄、身份、职业、阵营、居所或核心定位（清晰换行）",
+  "appearance": "外貌、体型、发色瞳色、穿着与标志性特征",
+  "personality": "性格内核、行为风格、习惯或喜好",
+  "background": "身世、家庭背景、过往重要经历与核心动机",
+  "relationships": "与 ${userName} 及其他重要角色的关系（每人一行，如 - 与XXX：...）",
+  "secrets": "仅填原文明确标注的隐藏设定/秘密，无则空字符串"
+}`;
+
+    const userPrompt = `请整理角色「${character.name}」${character.aliases?.length ? `（别名：${character.aliases.join('、')}）` : ''}的世界书档案：\n\n${combinedSource}`;
+
+    const raw = await callSecondaryApi(
+        context,
+        settings,
+        [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+        ],
+        signal,
+    );
+
+    const extracted = extractJsonFromLlmOutput(raw);
+    if (!extracted.ok || !extracted.data || typeof extracted.data !== 'object') {
+        throw new Error(extracted.error || '整理档案失败：副 API 未返回有效 JSON');
+    }
+
+    const d = extracted.data;
+    const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+    return {
+        identity: str(d.identity),
+        appearance: str(d.appearance),
+        personality: str(d.personality),
+        background: str(d.background),
+        relationships: str(d.relationships),
+        secrets: str(d.secrets),
+        sourceBooks: Array.from(sourceBooks),
+        entryCount: relatedEntries.length,
+        updatedAt: Date.now(),
+    };
 }
 
 /**

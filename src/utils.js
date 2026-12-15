@@ -285,6 +285,44 @@ function formatInlineEscaped(escapedText) {
 }
 
 /**
+ * Unpack dense single-line lorebook strings packed with semicolons/pipes or inline [Section] markers
+ * so even raw compressed lorebook text reads cleanly without walls of crammed characters.
+ * @param {string} text
+ * @returns {string}
+ */
+function unpackCompactLoreText(text) {
+    if (!text) return '';
+    const out = [];
+    for (const rawLine of text.split('\n')) {
+        let line = rawLine.trim();
+        if (!line) {
+            out.push('');
+            continue;
+        }
+        // Break inline section markers like "...。 【身世背景】..." into separate lines
+        line = line.replace(/([^\n])\s*(【[^】]{2,14}】)\s*/g, '$1\n$2\n');
+
+        // Split compact multi-KV single lines separated by ； / ; / ｜ / | (e.g. "姓名：A；年龄：18；背景：...")
+        for (const sub of line.split('\n')) {
+            const s = sub.trim();
+            if (!s) continue;
+            const sepParts = s.split(/\s*[；;｜|]\s*/);
+            const kvHits = sepParts.filter((p) =>
+                /^(?:\*\*)?[^:：*。！？\s]{1,14}(?:\*\*)?\s*[:：]\s*\S+/.test(p),
+            ).length;
+            if (sepParts.length >= 2 && kvHits >= 2) {
+                for (const p of sepParts) {
+                    if (p.trim()) out.push(p.trim());
+                }
+            } else {
+                out.push(s);
+            }
+        }
+    }
+    return out.join('\n');
+}
+
+/**
  * Convert raw World Info / Character Card markdown/YAML/bracket text into
  * clean, spacious, XSS-safe HTML blocks for comfortable reading on mobile & desktop.
  * @param {string} rawText
@@ -292,7 +330,7 @@ function formatInlineEscaped(escapedText) {
  * @returns {string}
  */
 export function formatLoreToHtml(rawText, userName = '') {
-    const cleaned = sanitizeLoreForDisplay(rawText, userName);
+    const cleaned = unpackCompactLoreText(sanitizeLoreForDisplay(rawText, userName));
     if (!cleaned) return '';
 
     const lines = cleaned.split('\n');

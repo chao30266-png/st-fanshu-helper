@@ -154,21 +154,45 @@ async function loadBookSafely(context, wiMod, bookName) {
 }
 
 /**
+ * Matches multi-character roster/summary table entries (e.g. "重要角色表", "人物总览")
+ * so they don't hijack or replace a character's real detailed lorebook entries.
+ */
+const ROSTER_TABLE_TITLE_RE =
+    /(?:重要角色表?|角色总?表|角色总览|角色列表|人物总?表|人物总览|人物列表|登场人物|全员(?:简介|介绍|列表|档案)|关系总?表|NPC(?:列表|总览|总表|汇总)|Roster|Character\s*List|Cast\s*List)/i;
+
+/**
  * Built-in smart heuristic for filtering out non-character lorebook entries
  * (psychology analyses, affection stages, writing rules, scenes, locations, CG guides, etc.)
  * even when their title contains a character's name (e.g. "xxx的心理分析").
  */
 const SMART_NON_CHAR_TITLE_RE =
-    /(?:心理分析|心理描写|心理状态|心理活动|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|行动逻辑|性格分析|角色分析|人物分析|分析报告|深度剖析|好感|阶段|攻略|路线|结局|支线|主线|事件|剧情|触发|条件|判定|数值|属性|状态栏|变量|模板|系统|规则|指令|提示词|规范|文风|语言规范|写作|输出要求|指南|手册|注意事项|禁止|格式|台词|语录|对话示例|说话方式|口癖|声线|称呼规范|日记|回忆|聊天记录|世界观|背景设定|历史|年表|时间线|地图|地点|场所|建筑|设施|场景|地理|总表|百科|目录|索引|说明|注释|备忘|物品|道具|装备|技能|魔法|立绘|生图|画风|衣柜|穿搭|CG|NSFW|R18|COT|MVU|EJS|System|Rule|Style|Prompt|Format|Template|Analysis|Psychology|Guide|Stage|Event|Trigger|Affection|Dialogue|Location|Lore|Worldview)/i;
+    /(?:心理分析|心理描写|心理状态|心理活动|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|行动逻辑|性格分析|角色分析|人物分析|分析报告|深度剖析|好感|阶段|攻略|路线|结局|支线|主线|事件|剧情|触发|条件|判定|数值|属性|状态栏|变量|模板|系统|规则|指令|提示词|规范|文风|语言规范|写作|输出要求|指南|手册|注意事项|禁止|格式|台词|语录|对话示例|说话方式|口癖|声线|称呼规范|日记|聊天记录|世界观|时代背景|历史年表|年表|时间线|地图|地点|场所|建筑|设施|场景|地理|总表|百科|目录|索引|说明|注释|备忘|物品|道具|装备|技能|魔法|立绘|生图|画风|衣柜|穿搭|CG|NSFW|R18|COT|MVU|EJS|System|Rule|Style|Prompt|Format|Template|Analysis|Psychology|Guide|Stage|Event|Trigger|Affection|Dialogue|Location|Worldview)/i;
 
 /**
- * Detect whether a lorebook entry is obviously a non-character system/analysis/guide entry.
+ * Detect whether an entry is a multi-person roster summary table.
+ * @param {string} comment
+ * @param {string} content
+ * @returns {boolean}
+ */
+export function isRosterSummaryEntry(comment, content = '') {
+    const title = String(comment || '').trim();
+    if (title && ROSTER_TABLE_TITLE_RE.test(title)) return true;
+    const firstLine = String(content || '').trim().split('\n')[0] || '';
+    if (firstLine.length <= 40 && ROSTER_TABLE_TITLE_RE.test(firstLine)) return true;
+    return false;
+}
+
+/**
+ * Detect whether a lorebook entry is obviously a non-character system/analysis/guide/roster entry.
  * @param {string} comment
  * @param {string} content
  * @returns {boolean}
  */
 export function isLikelyNonCharacterEntry(comment, content) {
     const title = String(comment || '').trim();
+    if (isRosterSummaryEntry(title, content)) {
+        return true;
+    }
     if (title && SMART_NON_CHAR_TITLE_RE.test(title)) {
         return true;
     }
@@ -517,6 +541,81 @@ export function findCharacterIdByName(targetName, snapshotChars = {}, loreIndex 
     }
 
     return null;
+}
+
+/**
+ * Find ALL worldbook/card entries that describe a given character (primary profile + separate
+ * background/history/relationship entries), excluding roster tables & system/analysis entries.
+ * Works for worldbook characters, card characters, AND dynamic characters whose name matches lore.
+ *
+ * @param {object} rec - character record (from snapshot or loreEntry)
+ * @param {object} loreIndex
+ * @returns {object[]} ordered list of relevant lore entries
+ */
+export function findAllLoreEntriesForCharacter(rec, loreIndex) {
+    if (!rec || !loreIndex?.entries?.length) return [];
+
+    const names = Array.from(
+        new Set(
+            [rec.name, ...(rec.aliases || [])]
+                .map((n) => String(n || '').trim())
+                .filter((n) => n.length >= 2),
+        ),
+    );
+    const normNames = new Set(names.map((n) => normalizeName(n)).filter(Boolean));
+    const scored = [];
+    const seen = new Set();
+
+    for (const entry of loreIndex.entries) {
+        if (!entry || seen.has(entry.id)) continue;
+        if (isRosterSummaryEntry(entry.comment, entry.content)) continue;
+
+        let score = 0;
+        if (entry.id === rec.id) {
+            score = 100;
+        } else {
+            const entryNormName = normalizeName(entry.name);
+            const entryNormComment = normalizeName(entry.comment || '');
+            const entryKeysNorm = (entry.keys || []).map((k) => normalizeName(k)).filter(Boolean);
+
+            // Exact character name match on entry display name
+            if (entryNormName && normNames.has(entryNormName)) {
+                score = Math.max(score, 90);
+            }
+
+            // Entry title/comment explicitly mentions the character (e.g. "橘栞_身世背景", "沈墨-人际关系")
+            if (entryNormComment) {
+                for (const nn of normNames) {
+                    if (nn.length >= 2 && entryNormComment.includes(nn)) {
+                        score = Math.max(score, 80);
+                        break;
+                    }
+                }
+            }
+
+            // Entry primary keys directly include this character's name (and not a huge multi-char dump)
+            if (score === 0 && entryKeysNorm.length > 0 && entryKeysNorm.length <= 12) {
+                for (const kn of entryKeysNorm) {
+                    if (normNames.has(kn)) {
+                        score = Math.max(score, 65);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (score > 0) {
+            seen.add(entry.id);
+            scored.push({ entry, score });
+        }
+    }
+
+    scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (b.entry.content?.length || 0) - (a.entry.content?.length || 0);
+    });
+
+    return scored.map((s) => s.entry);
 }
 
 /**

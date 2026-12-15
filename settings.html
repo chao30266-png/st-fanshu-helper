@@ -1,7 +1,7 @@
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.5)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.2.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -30,8 +30,19 @@
                 </label>
                 <label class="checkbox_label" for="stsc_smart_filter">
                     <input id="stsc_smart_filter" type="checkbox" />
-                    <span>智能过滤非人物世界书（自动排除心理分析/好感阶段/剧情事件/规则/场景等）</span>
+                    <span>智能过滤非人物世界书（自动排除重要角色总表/心理分析/好感阶段/规则/场景等）</span>
                 </label>
+                <label class="checkbox_label" for="stsc_auto_structurize">
+                    <input id="stsc_auto_structurize" type="checkbox" />
+                    <span>新人物出场时自动整理世界书档案（身世 / 背景 / 关系分栏视图）</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_profile_view">默认人物介绍视图</label>
+                    <select id="stsc_profile_view" class="text_pole">
+                        <option value="structured">✨ 整理版分栏（身份 / 外貌 / 性格 / 身世背景 / 人物关系）</option>
+                        <option value="raw">📄 世界书原文（聚合该角色全部相关词条）</option>
+                    </select>
+                </div>
             </div>
 
             <!-- Secondary API Settings -->
