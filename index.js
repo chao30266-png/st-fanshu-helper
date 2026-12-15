@@ -31,9 +31,7 @@ import {
     runSecondaryAnalysis,
     testSecondaryApiConnection,
 } from './src/secondaryApi.js';
-import { CompanionUI } from './src/ui.js?v=1.0.2';
-
-const PLUGIN_VERSION = '1.0.2';
+import { CompanionUI } from './src/ui.js';
 
 /**
  * 番薯小助手 (st-fanshu-helper) — Main Entry Point
@@ -906,17 +904,6 @@ async function initExtension() {
         return;
     }
     initialized = true;
-
-    // Ensure mobile browsers (especially iOS Safari) pick up the latest stylesheet after extension updates
-    try {
-        const link = document.querySelector('link[href*="st-fanshu-helper/style.css"]');
-        if (link && !link.href.includes(`v=${PLUGIN_VERSION}`)) {
-            const cleanHref = link.href.split('?')[0];
-            link.href = `${cleanHref}?v=${PLUGIN_VERSION}`;
-        }
-    } catch {
-        // ignore
-    }
 
     const settings = getSettings();
     ui = createUiInstance();

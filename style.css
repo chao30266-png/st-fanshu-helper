@@ -29,13 +29,6 @@
     --stsc-drawer-width: 390px;
     --stsc-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    overflow: visible;
-    z-index: 25000;
     font-family: var(--stsc-font);
     font-size: 13px;
     line-height: 1.5;
@@ -63,8 +56,7 @@
     right: 0;
     bottom: 0;
     background: rgba(0, 0, 0, 0.32);
-    z-index: 1;
-    touch-action: none;
+    z-index: 25000;
 }
 
 #stsc-root.stsc-open .stsc-backdrop {
@@ -89,7 +81,7 @@
     color: var(--stsc-text);
     cursor: pointer;
     pointer-events: auto;
-    z-index: 4;
+    z-index: 25002;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -194,12 +186,10 @@
     top: max(8px, env(safe-area-inset-top));
     bottom: max(8px, env(safe-area-inset-bottom));
     width: min(var(--stsc-drawer-width), 90vw);
-    max-height: calc(100vh - 16px);
-    max-height: calc(100dvh - 16px);
     background: rgba(18, 21, 28, 0.97);
     border: 1px solid var(--stsc-border-strong);
     box-shadow: var(--stsc-shadow);
-    z-index: 3;
+    z-index: 25001;
     flex-direction: column;
     overflow: hidden;
     touch-action: pan-y;
@@ -221,12 +211,6 @@
 
 #stsc-root.stsc-open .stsc-drawer {
     display: flex;
-    animation: stsc-fade-in 0.16s ease-out;
-}
-
-@keyframes stsc-fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
 }
 
 /* Header */

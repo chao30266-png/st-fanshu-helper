@@ -136,7 +136,7 @@ export class CompanionUI {
     }
 
     clampPercent(p) {
-        return Math.max(8, Math.min(88, Number(p) || 42));
+        return Math.max(12, Math.min(85, Number(p) || 42));
     }
 
     bindHandleDrag(handle) {
@@ -159,7 +159,7 @@ export class CompanionUI {
         handle.addEventListener('pointermove', (e) => {
             if (!dragging) return;
             const dy = e.clientY - startY;
-            if (!moved && Math.abs(dy) < 8) return;
+            if (!moved && Math.abs(dy) < 12) return;
             moved = true;
             const pct = this.clampPercent(((startTopPx + dy) / window.innerHeight) * 100);
             handle.style.top = `${pct}%`;
