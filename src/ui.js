@@ -15,7 +15,7 @@ import {
     normalizeName,
     splitSpoilerContent,
 } from './utils.js';
-import { findAllLoreEntriesForCharacter } from './lorebook.js';
+import { getVerifiedLoreEntriesForCharacter } from './lorebook.js';
 
 /**
  * Clean Floating Trigger Ball + Centered Floating Window UI (小悬浮窗).
@@ -332,13 +332,17 @@ export class CompanionUI {
                     this.renderBody();
                     break;
                 case 'switch-char-view': {
-                    const mode = target.dataset.mode === 'raw' ? 'raw' : 'structured';
+                    const mode = target.dataset.mode === 'structured' ? 'structured' : 'raw';
                     this.charViewOverrides.set(id, mode);
                     this.renderBody();
                     break;
                 }
-                case 'refresh-char-profile':
-                    this.cb.onRefreshCharacterProfile?.(id);
+                case 'reverify-char-lore':
+                    this.cb.onReverifyCharacterLore?.(id);
+                    break;
+                case 'structurize-char':
+                    this.charViewOverrides.set(id, 'structured');
+                    this.cb.onStructurizeCharacter?.(id);
                     break;
                 case 'refresh-all-profiles':
                     this.cb.onRefreshAllProfiles?.();
@@ -574,17 +578,11 @@ export class CompanionUI {
 
     getVisibleTrackedCharacters() {
         const snap = this.snapshot;
-        const loreIndex = this.loreIndex;
         const ignoredSet = new Set(this.ignoredIds || []);
         const rejectedSet = new Set(snap?.rejectedIds || []);
-        const smartOn = this.settings?.smartFilterNonChar !== false;
 
         return Object.values(snap?.characters || {}).filter((c) => {
             if (ignoredSet.has(c.id) || rejectedSet.has(c.id)) return false;
-            // If smart filtering excluded this worldbook entry in the rebuilt index, hide stale cached hits too
-            if (smartOn && c.source === 'worldbook' && loreIndex?.byId && !loreIndex.byId[c.id]) {
-                return false;
-            }
             return true;
         });
     }
@@ -857,8 +855,8 @@ export class CompanionUI {
         const hasDyn = this.hasDynamicContent(rec);
         const initial = (rec.name || '?').slice(0, 1);
 
-        const relatedEntries = findAllLoreEntriesForCharacter(rec, this.loreIndex);
-        const primaryEntry = relatedEntries[0] || loreEntry || null;
+        const verifiedEntries = getVerifiedLoreEntriesForCharacter(rec, this.loreIndex);
+        const primaryEntry = verifiedEntries[0] || loreEntry || null;
         const structured = rec.structuredProfile || null;
 
         const previewParts = [];
@@ -867,9 +865,6 @@ export class CompanionUI {
         if (!previewParts.length && structured?.identity) {
             previewParts.push(structured.identity.replace(/\s+/g, ' ').slice(0, 88));
         }
-        if (!previewParts.length && rec.baseSummary) {
-            previewParts.push(buildLorePreviewText(rec.baseSummary, this.userName, 88));
-        }
         if (!previewParts.length && primaryEntry?.content) {
             const { publicText } = splitSpoilerContent(
                 primaryEntry.content,
@@ -877,6 +872,9 @@ export class CompanionUI {
             );
             const cleanPrev = buildLorePreviewText(publicText, this.userName, 88);
             if (cleanPrev) previewParts.push(cleanPrev);
+        }
+        if (!previewParts.length && rec.baseSummary) {
+            previewParts.push(buildLorePreviewText(rec.baseSummary, this.userName, 88));
         }
 
         let detailHtml = '';
@@ -931,30 +929,36 @@ export class CompanionUI {
                 `;
             }
 
-            // Layer 2: Character Worldbook Profile (Dual View: Structured 5-section vs All Related Raw Entries)
+            // Layer 2: AI-Verified Verbatim Worldbook Entries OR Chat-Derived Fallback Profile
             let staticLayerHtml = '';
-            const defaultView = this.settings?.charProfileView === 'raw' ? 'raw' : 'structured';
+            const defaultView = this.settings?.charProfileView === 'structured' ? 'structured' : 'raw';
             const activeView = this.charViewOverrides.get(rec.id) || defaultView;
             const isRefreshing = this.refreshingCharIds.has(rec.id);
-            const hasAnySource = relatedEntries.length > 0 || Boolean(rec.baseSummary);
 
-            const renderRawEntriesHtml = () => {
-                if (relatedEntries.length > 0) {
+            const renderVerbatimEntriesHtml = () => {
+                if (verifiedEntries.length > 0) {
                     const showSpoiler = this.expandedSpoilers.has(rec.id);
                     const allHiddenBlocks = [];
-                    const entryBlocks = relatedEntries
+                    const reasonBanner = rec.loreCheckReason
+                        ? `<div class="stsc-lore-meta">✓ AI 质检：${escapeHtml(rec.loreCheckReason)}</div>`
+                        : '';
+                    const entryBlocks = verifiedEntries
                         .map((entry, idx) => {
                             const { publicText, hiddenBlocks } = splitSpoilerContent(
                                 entry.content,
                                 this.settings?.spoilerPatterns || '',
                             );
                             for (const hb of hiddenBlocks) allHiddenBlocks.push(hb);
-                            const metaLabel = [entry.bookName, entry.comment || entry.name]
+                            const metaLabel = [
+                                entry.bookName,
+                                entry.comment || entry.name,
+                                `${entry.charCount || entry.content.length}字`,
+                            ]
                                 .filter(Boolean)
                                 .join(' · ');
                             return `
                                 <div class="stsc-entry-block ${idx > 0 ? 'has-sep' : ''}">
-                                    ${metaLabel ? `<div class="stsc-lore-meta">来源 ${idx + 1}：${escapeHtml(metaLabel)}</div>` : ''}
+                                    <div class="stsc-lore-meta">来源 ${idx + 1}：${escapeHtml(metaLabel)}</div>
                                     <div class="stsc-lore-content">${
                                         publicText
                                             ? formatLoreToHtml(publicText, this.userName)
@@ -976,12 +980,21 @@ export class CompanionUI {
                            }`
                         : '';
 
-                    return `${entryBlocks}${spoilerHtml}`;
+                    return `${reasonBanner}${entryBlocks}${spoilerHtml}`;
                 }
-                if (rec.baseSummary) {
-                    return `<div class="stsc-lore-content">${formatLoreToHtml(rec.baseSummary, this.userName)}</div>`;
-                }
-                return '<div class="stsc-lore-meta">暂未在当前生效世界书中找到此角色的独立设定词条。</div>';
+
+                // Worldbook verified as having NO valid entry -> show chat-derived summary clearly
+                const reasonLine = rec.loreCheckReason
+                    ? `世界书质检：${rec.loreCheckReason}（已根据聊天记录自行记录）`
+                    : '世界书中未找到此角色的有效设定，以下为根据聊天记录自动整理的档案：';
+                return `
+                    <div class="stsc-lore-meta">${escapeHtml(reasonLine)}</div>
+                    <div class="stsc-lore-content">${
+                        rec.baseSummary
+                            ? formatLoreToHtml(rec.baseSummary, this.userName)
+                            : '<p class="stsc-lore-p">（目前仅在聊天中简短登场，后续剧情将自动补充其信息）</p>'
+                    }</div>
+                `;
             };
 
             const renderStructuredHtml = () => {
@@ -1010,61 +1023,52 @@ export class CompanionUI {
                            }`
                         : '';
 
-                    const metaBits = [];
-                    if (structured.sourceBooks?.length) {
-                        metaBits.push(`世界书：${structured.sourceBooks.join('、')}`);
-                    }
-                    if (structured.entryCount) {
-                        metaBits.push(`综合 ${structured.entryCount} 条词条整理`);
-                    }
-
-                    return `
-                        ${metaBits.length ? `<div class="stsc-lore-meta">${escapeHtml(metaBits.join(' · '))}</div>` : ''}
-                        ${sectionsHtml || '<p class="stsc-lore-p">（暂无可展示的分栏信息，请点刷新档案重试）</p>'}
-                        ${secretHtml}
-                    `;
+                    return `${sectionsHtml || '<p class="stsc-lore-p">（暂无分栏信息）</p>'}${secretHtml}`;
                 }
 
-                // Not yet structured -> show 1-click prompt + live formatted raw lore underneath so card is always useful
                 return `
                     <div class="stsc-struct-callout">
-                        <span>尚未生成【身世 / 背景 / 关系】分栏整理版</span>
-                        <button type="button" class="stsc-mini-btn is-primary" data-action="refresh-char-profile" data-id="${escapeHtml(rec.id)}" ${isRefreshing ? 'disabled' : ''}>
-                            ${isRefreshing ? '⏳ 整理中...' : `✨ 立即整理（${relatedEntries.length || 1} 条设定）`}
+                        <span>按【身份 / 外貌 / 性格 / 身世背景 / 关系】提炼摘要</span>
+                        <button type="button" class="stsc-mini-btn is-primary" data-action="structurize-char" data-id="${escapeHtml(rec.id)}" ${isRefreshing ? 'disabled' : ''}>
+                            ${isRefreshing ? '⏳ 整理中...' : '✨ 生成整理版'}
                         </button>
                     </div>
-                    ${renderRawEntriesHtml()}
+                    ${renderVerbatimEntriesHtml()}
                 `;
             };
 
-            if (hasAnySource || structured) {
-                staticLayerHtml = `
-                    <div class="stsc-layer">
-                        <div class="stsc-layer-head">
-                            <span class="stsc-layer-title" style="margin-bottom:0;">📖 角色世界书介绍</span>
-                            <div class="stsc-view-switch">
-                                <button type="button" class="stsc-switch-btn ${activeView === 'structured' ? 'is-active' : ''}" data-action="switch-char-view" data-id="${escapeHtml(rec.id)}" data-mode="structured">✨ 整理版</button>
-                                <button type="button" class="stsc-switch-btn ${activeView === 'raw' ? 'is-active' : ''}" data-action="switch-char-view" data-id="${escapeHtml(rec.id)}" data-mode="raw">📄 原文${relatedEntries.length ? ` (${relatedEntries.length})` : ''}</button>
-                            </div>
+            const layerTitle =
+                verifiedEntries.length > 0
+                    ? `📖 世界书原文（匹配 ${verifiedEntries.length} 条）`
+                    : '📝 聊天记录档案';
+
+            staticLayerHtml = `
+                <div class="stsc-layer">
+                    <div class="stsc-layer-head">
+                        <span class="stsc-layer-title" style="margin-bottom:0;">${escapeHtml(layerTitle)}</span>
+                        <div class="stsc-view-switch">
+                            <button type="button" class="stsc-switch-btn ${activeView === 'raw' ? 'is-active' : ''}" data-action="switch-char-view" data-id="${escapeHtml(rec.id)}" data-mode="raw">📄 原文</button>
+                            <button type="button" class="stsc-switch-btn ${activeView === 'structured' ? 'is-active' : ''}" data-action="switch-char-view" data-id="${escapeHtml(rec.id)}" data-mode="structured">✨ 整理版</button>
                         </div>
-                        ${activeView === 'structured' ? renderStructuredHtml() : renderRawEntriesHtml()}
                     </div>
-                `;
-            }
+                    ${activeView === 'structured' ? renderStructuredHtml() : renderVerbatimEntriesHtml()}
+                </div>
+            `;
 
             const isDynamicChar = source === 'dynamic' || source === 'note';
             const actionsHtml = `
                 <div class="stsc-card-actions">
-                    <button type="button" class="stsc-mini-btn is-primary" data-action="refresh-char-profile" data-id="${escapeHtml(rec.id)}" ${isRefreshing ? 'disabled' : ''}>
-                        ${isRefreshing ? '⏳ 刷新中...' : '🔄 刷新档案'}
+                    <button type="button" class="stsc-mini-btn is-primary" data-action="reverify-char-lore" data-id="${escapeHtml(rec.id)}" ${isRefreshing ? 'disabled' : ''}>
+                        ${isRefreshing ? '⏳ 质检中...' : '🔄 重检世界书'}
                     </button>
+                    <button type="button" class="stsc-mini-btn" data-action="structurize-char" data-id="${escapeHtml(rec.id)}" ${isRefreshing ? 'disabled' : ''}>✨ 整理分栏</button>
                     <button type="button" class="stsc-mini-btn" data-action="open-edit-char" data-id="${escapeHtml(rec.id)}">编辑现状</button>
                     <button type="button" class="stsc-mini-btn" data-action="open-merge-char" data-id="${escapeHtml(rec.id)}">合并档案</button>
-                    <button type="button" class="stsc-mini-btn" data-action="copy-char-lore" data-id="${escapeHtml(rec.id)}">复制世界书</button>
+                    <button type="button" class="stsc-mini-btn" data-action="copy-char-lore" data-id="${escapeHtml(rec.id)}">复制档案</button>
                     ${
                         isDynamicChar
                             ? `<button type="button" class="stsc-mini-btn is-danger" data-action="delete-char" data-id="${escapeHtml(rec.id)}">删除</button>`
-                            : `<button type="button" class="stsc-mini-btn is-danger" data-action="ignore-char" data-id="${escapeHtml(rec.id)}">非人物/忽略</button>`
+                            : `<button type="button" class="stsc-mini-btn is-danger" data-action="ignore-char" data-id="${escapeHtml(rec.id)}">忽略</button>`
                     }
                 </div>
             `;
@@ -1204,13 +1208,13 @@ export class CompanionUI {
 
         if (this.activeTab === 'characters') {
             const bookCount = this.loreIndex?.booksLoaded?.length || 0;
-            const entryCount = this.loreIndex?.entries?.length || 0;
+            const entryCount = this.loreIndex?.allEntries?.length || this.loreIndex?.entries?.length || 0;
             footer.innerHTML = `
                 <span class="stsc-footer-info" title="${escapeHtml((this.loreIndex?.booksLoaded || []).join('、'))}">
                     ${bookCount} 本世界书 · ${entryCount} 条
                 </span>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                    <button type="button" class="stsc-mini-btn" data-action="refresh-all-profiles" title="重新从世界书抓取并整理全部已遇人物档案">🔄 重刷全部</button>
+                    <button type="button" class="stsc-mini-btn" data-action="refresh-all-profiles" title="用 AI 重新质检全部已遇人物的世界书词条">🔄 重检世界书</button>
                     <button type="button" class="stsc-primary-btn" data-action="open-add-char">+ 新建人物</button>
                 </div>
             `;
@@ -1283,12 +1287,17 @@ export class CompanionUI {
         const rec = this.snapshot?.characters?.[id];
         const loreEntry = this.loreIndex?.byId?.[id];
         const recordObj = rec || {
+            id,
             name: loreEntry?.name || id,
-            aliases: loreEntry?.keys || [],
+            aliases: loreEntry?.nameAliases || [],
             dynamic: {},
             history: [],
         };
-        const text = formatCharacterForExport(recordObj, loreEntry?.content || '');
+        const verifiedEntries = getVerifiedLoreEntriesForCharacter(recordObj, this.loreIndex);
+        const staticCombined = verifiedEntries
+            .map((e) => `【${e.comment || e.name}】\n${e.content}`)
+            .join('\n\n---\n\n');
+        const text = formatCharacterForExport(recordObj, staticCombined || loreEntry?.content || '');
         try {
             await navigator.clipboard.writeText(text);
             this.showToast(`已复制「${recordObj.name}」档案到剪贴板`);

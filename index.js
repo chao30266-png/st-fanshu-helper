@@ -19,17 +19,19 @@ import {
 } from './src/state.js';
 import {
     buildLoreIndex,
-    findAllLoreEntriesForCharacter,
+    getVerifiedLoreEntriesForCharacter,
     scanTextLocally,
     touchLoreCharacterInSnapshot,
 } from './src/lorebook.js';
 import {
-    applyAnalysisResult,
+    applyLoreVerificationDecisions,
+    applyStage1Result,
     buildScheduleInjectionText,
     fetchCustomModels,
     getConnectionProfiles,
     isSecondaryApiReady,
-    runSecondaryAnalysis,
+    runStage1TextAnalysis,
+    runStage2LoreVerification,
     synthesizeCharacterProfile,
     testSecondaryApiConnection,
 } from './src/secondaryApi.js';
@@ -200,9 +202,12 @@ async function performLocalScan(context, targetIndex, swipeId, { markUnread = fa
 }
 
 /**
- * Full floor pipeline:
- *  1) Instant zero-cost local worldbook scan
- *  2) Asynchronous Secondary API extraction for User schedules, non-char filtering, dynamic NPCs & deltas
+ * Full 2-Stage Floor Pipeline (v2.0.0):
+ *  - If Secondary API is NOT ready: falls back to clean offline local scan.
+ *  - If Secondary API IS ready:
+ *      Stage 1: Read story prose ONLY -> extract ALL character names + User schedules + floor dynamic stats.
+ *      Stage 2: For any unverified character, broad-search ALL worldbooks & run AI Quality-Check
+ *               (inspecting word count & content fit) -> approved entries copied verbatim; else chat summary!
  */
 async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
     const context = getContextSafe();
@@ -223,20 +228,15 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
         await rebuildLoreIndex();
     }
 
-    // Step 1: Instant local scan
-    let localHits = [];
-    if (settings.autoLocalScan || forceApi) {
-        const res = await performLocalScan(context, targetIndex, swipeId, { markUnread: true });
-        localHits = res.localHits;
-    }
-
-    // Step 2: Check Secondary API readiness
     const readiness = isSecondaryApiReady(context, settings);
-    if (!readiness.ready) {
-        if (forceApi) {
+    if (!readiness.ready || (!settings.autoAnalyze && !forceApi)) {
+        if (settings.autoLocalScan || forceApi) {
+            await performLocalScan(context, targetIndex, swipeId, { markUnread: true });
+        }
+        if (forceApi && !readiness.ready) {
             ui?.setStatus('error', '未配置副API', {
                 kind: 'warn',
-                text: `${readiness.reason}。目前已完成本地世界书扫描；如需自动记录 User 日程与剧情演化，请点击右上角齿轮配置副 API。`,
+                text: `${readiness.reason}。目前仅运行本地扫描；请点右上角 ⚙️ 配置副 API 开启「正文抓人名 + AI世界书质检 + 日程提取」。`,
             });
         } else {
             ui?.setStatus('idle', `本地扫描 #${targetIndex + 1}楼`, null);
@@ -244,72 +244,98 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
         return;
     }
 
-    if (!settings.autoAnalyze && !forceApi) {
-        ui?.setStatus('idle', `本地扫描 #${targetIndex + 1}楼`, null);
-        return;
-    }
-
-    // Step 3: Call Secondary API asynchronously against clean base snapshot BEFORE targetIndex
     const controller = new AbortController();
     activeAbortController = controller;
-    ui?.setStatus('loading', `副API分析 #${targetIndex + 1}楼...`, null);
+    ui?.setStatus('loading', `① 解析正文 #${targetIndex + 1}楼...`, null);
 
     try {
         const baseSnapshot = getBaseSnapshotBefore(context, targetIndex);
-        const { parsed } = await runSecondaryAnalysis({
+        const ignoredIds = getIgnoredIdsForCurrentChar(context, settings);
+
+        // STAGE 1: Pure story-text analysis (names + schedules + floor dynamic stats)
+        const { parsed } = await runStage1TextAnalysis({
             context,
             settings,
             baseSnapshot,
             loreIndex,
-            localHits,
             targetIndex,
             signal: controller.signal,
         });
 
-        // Guard against race conditions (chat switch, newer swipe, manual cancel)
-        const latestContext = getContextSafe();
+        let latestContext = getContextSafe();
         if (myToken !== runToken || getChatIdentity(latestContext) !== startChatId) {
             return;
         }
 
-        const ignoredIds = getIgnoredIdsForCurrentChar(latestContext, settings);
-        const { snapshot: mergedSnap, stats } = applyAnalysisResult({
+        const stage1 = applyStage1Result({
             baseSnapshot,
             parsed,
-            loreIndex,
-            localHits,
             targetIndex,
             swipeId,
             ignoredIds,
+            allowAutoCreateNpc: settings.allowAutoCreateNpc !== false,
         });
 
-        await saveSnapshot(latestContext, mergedSnap);
+        let finalSnap = stage1.snapshot;
+        await saveSnapshot(latestContext, finalSnap);
+        refreshUiFromState(false);
+
+        // STAGE 2: Broad Worldbook Search + AI Quality-Checker for newly encountered/unverified characters
+        let verifiedWbCount = 0;
+        if (stage1.charsNeedingLoreCheck.length > 0) {
+            ui?.setStatus(
+                'loading',
+                `② 质检世界书 (${stage1.charsNeedingLoreCheck.length}人)...`,
+                null,
+            );
+            const decisionMap = await runStage2LoreVerification({
+                context: latestContext,
+                settings,
+                snapshot: finalSnap,
+                charIds: stage1.charsNeedingLoreCheck,
+                loreIndex,
+                ignoredIds,
+                signal: controller.signal,
+            });
+
+            latestContext = getContextSafe();
+            if (myToken !== runToken || getChatIdentity(latestContext) !== startChatId) {
+                return;
+            }
+
+            const stage2 = applyLoreVerificationDecisions({
+                snapshot: finalSnap,
+                decisionMap,
+                loreIndex,
+                allowAutoCreateNpc: settings.allowAutoCreateNpc !== false,
+            });
+            finalSnap = stage2.snapshot;
+            verifiedWbCount = stage2.matchedWorldbookCount;
+            await saveSnapshot(latestContext, finalSnap);
+        }
+
         const hasNotableUpdates =
-            stats.addedSchedules > 0 ||
-            stats.updatedSchedules > 0 ||
-            stats.newChars > 0 ||
-            stats.deltas > 0;
+            stage1.stats.addedSchedules > 0 ||
+            stage1.stats.updatedSchedules > 0 ||
+            stage1.stats.newChars > 0 ||
+            stage1.stats.deltas > 0;
 
         refreshUiFromState(hasNotableUpdates);
 
         const summaryParts = [];
-        if (stats.addedSchedules) summaryParts.push(`+${stats.addedSchedules}日程`);
-        if (stats.newChars) summaryParts.push(`+${stats.newChars}人物`);
-        if (stats.deltas) summaryParts.push(`${stats.deltas}演化`);
+        if (stage1.stats.addedSchedules) summaryParts.push(`+${stage1.stats.addedSchedules}日程`);
+        if (verifiedWbCount) summaryParts.push(`匹配${verifiedWbCount}世界书`);
+        else if (stage1.stats.newChars) summaryParts.push(`+${stage1.stats.newChars}人物`);
+        if (stage1.stats.deltas) summaryParts.push(`${stage1.stats.deltas}动态`);
         const suffix = summaryParts.length ? ` (${summaryParts.join('/')})` : '';
         ui?.setStatus('ok', `已同步 #${targetIndex + 1}楼${suffix}`, null);
-
-        // Background: auto-structurize newly encountered characters (up to 3 per turn)
-        if (settings.autoStructurizeLore !== false) {
-            autoStructurizePresentCharacters(latestContext, mergedSnap, myToken, startChatId);
-        }
     } catch (err) {
         if (myToken !== runToken) return;
         const msg = err?.message || String(err);
         console.warn('[st-fanshu-helper] Secondary API error:', err);
         ui?.setStatus('error', '副API失败', {
             kind: 'error',
-            text: `副 API 分析失败：${msg}（已保留本地世界书扫描结果，可稍后点右上角刷新重试）`,
+            text: `副 API 分析失败：${msg}（可稍后点右上角 🔄 重试）`,
         });
     } finally {
         if (activeAbortController === controller) {
@@ -319,52 +345,83 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
 }
 
 /**
- * Background auto-structurization for newly present characters lacking structuredProfile.
+ * Re-run Stage 2 (Broad Worldbook Search + AI Quality-Checker) for one character.
+ * Keeps all floor dynamic stats & history intact.
  */
-async function autoStructurizePresentCharacters(context, snap, expectedToken, startChatId) {
+async function reverifySingleCharacterLore(charId, { silent = false } = {}) {
+    const context = getContextSafe();
     const settings = getSettings();
-    if (!isSecondaryApiReady(context, settings).ready) return;
+    if (!context) return false;
 
-    const candidates = (snap.presentIds || [])
-        .map((id) => snap.characters?.[id])
-        .filter((c) => c && !c.structuredProfile)
-        .slice(0, 3);
+    const readiness = isSecondaryApiReady(context, settings);
+    if (!readiness.ready) {
+        if (!silent) ui?.showToast(`请先点右上角 ⚙️ 配置副 API：${readiness.reason}`);
+        return false;
+    }
 
-    for (const rec of candidates) {
-        if (runToken !== expectedToken || getChatIdentity(getContextSafe()) !== startChatId) {
-            return;
+    await rebuildLoreIndex();
+    const snap = getActiveSnapshot(context);
+    const rec = snap.characters?.[charId];
+    if (!rec) {
+        if (!silent) ui?.showToast('未找到该人物档案');
+        return false;
+    }
+
+    const ignoredIds = getIgnoredIdsForCurrentChar(context, settings);
+    ui?.setCharRefreshing(charId, true);
+    try {
+        const decisionMap = await runStage2LoreVerification({
+            context,
+            settings,
+            snapshot: snap,
+            charIds: [charId],
+            loreIndex,
+            ignoredIds,
+        });
+        const decision = decisionMap.get(charId);
+        const applied = applyLoreVerificationDecisions({
+            snapshot: snap,
+            decisionMap,
+            loreIndex,
+            allowAutoCreateNpc: true,
+        });
+        const tip = getChatTip(context);
+        applied.snapshot.msgIndex = Math.max(0, tip.msgIndex);
+        applied.snapshot.swipeId = tip.swipeId;
+        await saveSnapshot(context, applied.snapshot);
+        refreshUiFromState(false);
+
+        if (!silent) {
+            const cnt = decision?.validIds?.length || 0;
+            ui?.showToast(
+                cnt > 0
+                    ? `质检完成：为「${rec.name}」匹配到 ${cnt} 条有效世界书原文`
+                    : `质检完成：世界书中未找到「${rec.name}」的有效设定，保留聊天记录档案`,
+            );
         }
-        const related = findAllLoreEntriesForCharacter(rec, loreIndex);
-        if (!related.length) continue;
-        try {
-            const profile = await synthesizeCharacterProfile({
-                context: getContextSafe(),
-                settings,
-                character: rec,
-                relatedEntries: related,
-            });
-            if (runToken !== expectedToken || getChatIdentity(getContextSafe()) !== startChatId) {
-                return;
-            }
-            await mutateTipSnapshot(getContextSafe(), (curSnap) => {
-                if (curSnap.characters?.[rec.id]) {
-                    curSnap.characters[rec.id].structuredProfile = profile;
-                }
-            });
-            refreshUiFromState(false);
-        } catch (err) {
-            console.warn('[st-fanshu-helper] Auto-structurize skipped for', rec.name, err);
-        }
+        return true;
+    } catch (err) {
+        console.warn('[st-fanshu-helper] Reverify lore failed:', err);
+        if (!silent) ui?.showToast(`重检失败：${err?.message || err}`);
+        return false;
+    } finally {
+        ui?.setCharRefreshing(charId, false);
     }
 }
 
 /**
- * Refresh & synthesize structured worldbook profile for one character (preserves dynamic & history).
+ * Optional: synthesize 5-section structured summary from a character's AI-verified worldbook entries.
  */
-async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
+async function structurizeSingleCharacter(charId) {
     const context = getContextSafe();
     const settings = getSettings();
     if (!context) return false;
+
+    const readiness = isSecondaryApiReady(context, settings);
+    if (!readiness.ready) {
+        ui?.showToast(`请先点右上角 ⚙️ 配置副 API：${readiness.reason}`);
+        return false;
+    }
 
     if (!loreIndex) await rebuildLoreIndex();
     const snap = getActiveSnapshot(context);
@@ -375,26 +432,18 @@ async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
             ? {
                   id: loreEntry.id,
                   name: loreEntry.name,
-                  aliases: loreEntry.keys || [],
+                  aliases: [],
                   source: loreEntry.source,
+                  loreVerified: false,
+                  verifiedLoreIds: [loreEntry.id],
                   baseSummary: '',
               }
             : null);
+    if (!rec) return false;
 
-    if (!rec) {
-        if (!silent) ui?.showToast('未找到该角色档案');
-        return false;
-    }
-
-    const readiness = isSecondaryApiReady(context, settings);
-    if (!readiness.ready) {
-        if (!silent) ui?.showToast(`请先点右上角 ⚙️ 配置副 API：${readiness.reason}`);
-        return false;
-    }
-
-    const related = findAllLoreEntriesForCharacter(rec, loreIndex);
-    if (!related.length && !rec.baseSummary) {
-        if (!silent) ui?.showToast(`世界书中未找到「${rec.name}」的设定词条`);
+    const verifiedEntries = getVerifiedLoreEntriesForCharacter(rec, loreIndex);
+    if (!verifiedEntries.length && !rec.baseSummary) {
+        ui?.showToast(`「${rec.name}」暂无可整理的世界书或聊天设定`);
         return false;
     }
 
@@ -404,7 +453,7 @@ async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
             context,
             settings,
             character: rec,
-            relatedEntries: related,
+            relatedEntries: verifiedEntries,
         });
         const tip = getChatTip(context);
         await mutateTipSnapshot(context, (curSnap) => {
@@ -414,28 +463,14 @@ async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
             }
             if (curSnap.characters[charId]) {
                 curSnap.characters[charId].structuredProfile = profile;
-                // Keep ONLY clean name aliases (never noisy location/trigger keys)
-                const cleanExtra = related.flatMap((e) => e.nameAliases || []);
-                if (cleanExtra.length) {
-                    const merged = new Set([
-                        ...(curSnap.characters[charId].aliases || []),
-                        ...cleanExtra,
-                    ]);
-                    merged.delete(curSnap.characters[charId].name);
-                    curSnap.characters[charId].aliases = Array.from(merged).slice(0, 8);
-                }
             }
         });
         refreshUiFromState(false);
-        if (!silent) {
-            ui?.showToast(
-                `已刷新「${rec.name}」档案（整合 ${related.length || 1} 条设定）`,
-            );
-        }
+        ui?.showToast(`已整理「${rec.name}」分栏摘要`);
         return true;
     } catch (err) {
-        console.warn('[st-fanshu-helper] Refresh profile failed:', err);
-        if (!silent) ui?.showToast(`刷新失败：${err?.message || err}`);
+        console.warn('[st-fanshu-helper] Structurize failed:', err);
+        ui?.showToast(`整理失败：${err?.message || err}`);
         return false;
     } finally {
         ui?.setCharRefreshing(charId, false);
@@ -443,9 +478,9 @@ async function refreshSingleCharacterProfile(charId, { silent = false } = {}) {
 }
 
 /**
- * Batch refresh all tracked characters in current chat against latest worldbooks.
+ * Batch re-run Stage 2 AI Worldbook Quality-Check for all tracked characters in current chat.
  */
-async function refreshAllCharacterProfiles() {
+async function reverifyAllTrackedCharacters() {
     const context = getContextSafe();
     const settings = getSettings();
     if (!context) return;
@@ -457,23 +492,50 @@ async function refreshAllCharacterProfiles() {
     }
 
     await rebuildLoreIndex();
+    const snap = getActiveSnapshot(context);
     const visibleChars = ui?.getVisibleTrackedCharacters?.() || [];
     if (!visibleChars.length) {
-        ui?.showToast('当前没有可重刷的已遇人物');
+        ui?.showToast('当前没有已记录的人物，请点右上角 🔄 分析当前楼层');
         return;
     }
 
-    let okCount = 0;
-    const total = visibleChars.length;
-    ui?.setStatus('loading', `重刷人物档案 0/${total}...`, null);
-    for (let i = 0; i < total; i++) {
-        const c = visibleChars[i];
-        ui?.setStatus('loading', `重刷档案 ${i + 1}/${total} (${c.name})...`, null);
-        const ok = await refreshSingleCharacterProfile(c.id, { silent: true });
-        if (ok) okCount++;
+    const ignoredIds = getIgnoredIdsForCurrentChar(context, settings);
+    ui?.setStatus('loading', `AI重检世界书 (${visibleChars.length}人)...`, null);
+    try {
+        const decisionMap = await runStage2LoreVerification({
+            context,
+            settings,
+            snapshot: snap,
+            charIds: visibleChars.map((c) => c.id),
+            loreIndex,
+            ignoredIds,
+        });
+        const applied = applyLoreVerificationDecisions({
+            snapshot: snap,
+            decisionMap,
+            loreIndex,
+            allowAutoCreateNpc: true,
+        });
+        const tip = getChatTip(context);
+        applied.snapshot.msgIndex = Math.max(0, tip.msgIndex);
+        applied.snapshot.swipeId = tip.swipeId;
+        await saveSnapshot(context, applied.snapshot);
+        refreshUiFromState(false);
+        ui?.setStatus(
+            'ok',
+            `质检完成：${applied.matchedWorldbookCount}/${visibleChars.length}人命中世界书`,
+            null,
+        );
+        ui?.showToast(
+            `全部重检完成：${applied.matchedWorldbookCount} 人匹配到有效世界书，其余保留聊天记录档案`,
+        );
+    } catch (err) {
+        console.warn('[st-fanshu-helper] Batch reverify failed:', err);
+        ui?.setStatus('error', '重检世界书失败', {
+            kind: 'error',
+            text: `重检世界书失败：${err?.message || err}`,
+        });
     }
-    ui?.setStatus('ok', `已重刷 ${okCount}/${total} 位人物`, null);
-    ui?.showToast(`重刷完成：成功整理 ${okCount}/${total} 位人物的世界书档案`);
 }
 
 /**
@@ -681,8 +743,8 @@ function syncSettingsControlsFromState() {
     setChecked('stsc_allow_auto_npc', s.allowAutoCreateNpc);
     setChecked('stsc_track_changes', s.trackCharacterChanges);
     setChecked('stsc_smart_filter', s.smartFilterNonChar !== false);
-    setChecked('stsc_auto_structurize', s.autoStructurizeLore !== false);
-    setValue('stsc_profile_view', s.charProfileView || 'structured');
+    setChecked('stsc_auto_structurize', s.autoStructurizeLore === true);
+    setValue('stsc_profile_view', s.charProfileView || 'raw');
 
     setValue('stsc_api_mode', s.apiMode);
     setValue('stsc_base_url', s.customApi.baseUrl);
@@ -717,7 +779,7 @@ const SETTINGS_PANEL_HTML = `
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.2.1)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v2.0.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -752,10 +814,10 @@ const SETTINGS_PANEL_HTML = `
                     <span>新人物出场时自动整理世界书档案（身世 / 背景 / 关系分栏视图）</span>
                 </label>
                 <div class="stsc-settings-field">
-                    <label for="stsc_profile_view">默认人物介绍视图</label>
+                    <label for="stsc_profile_view">默认人物介绍展示方式</label>
                     <select id="stsc_profile_view" class="text_pole">
-                        <option value="structured">✨ 整理版分栏（身份 / 外貌 / 性格 / 身世背景 / 人物关系）</option>
-                        <option value="raw">📄 世界书原文（聚合该角色全部相关词条）</option>
+                        <option value="raw">📄 世界书原文（AI 质检通过后原样搬运排版）</option>
+                        <option value="structured">✨ 整理版分栏（身世 / 背景 / 关系提炼视图）</option>
                     </select>
                 </div>
             </div>
@@ -1234,12 +1296,14 @@ function createUiInstance() {
             await rebuildLoreIndex();
             await analyzeFloor(tip.msgIndex, tip.swipeId, { forceApi: true });
         },
-        async onRefreshCharacterProfile(charId) {
-            await rebuildLoreIndex();
-            await refreshSingleCharacterProfile(charId, { silent: false });
+        async onReverifyCharacterLore(charId) {
+            await reverifySingleCharacterLore(charId, { silent: false });
+        },
+        async onStructurizeCharacter(charId) {
+            await structurizeSingleCharacter(charId);
         },
         async onRefreshAllProfiles() {
-            await refreshAllCharacterProfiles();
+            await reverifyAllTrackedCharacters();
         },
         async onIgnoreCharacter(id, ignore) {
             const context = getContextSafe();

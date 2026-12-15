@@ -26,7 +26,7 @@ export const CHAR_SOURCE_LABELS = Object.freeze({
     worldbook: '世界书',
     card: '角色卡',
     note: '注释/设定',
-    dynamic: '剧情新建',
+    dynamic: '剧情记录',
 });
 
 export const DYNAMIC_FIELD_LABELS = Object.freeze({
@@ -86,8 +86,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     allowAutoCreateNpc: true,
     trackCharacterChanges: true,
     smartFilterNonChar: true,
-    charProfileView: 'structured',
-    autoStructurizeLore: true,
+    charProfileView: 'raw',
+    autoStructurizeLore: false,
     stripTagsRegex:
         '<think>[\\s\\S]*?<\\/think>|<thinking>[\\s\\S]*?<\\/thinking>|<details[\\s\\S]*?<\\/details>|<style[\\s\\S]*?<\\/style>|<script[\\s\\S]*?<\\/script>|<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>',
     spoilerPatterns:

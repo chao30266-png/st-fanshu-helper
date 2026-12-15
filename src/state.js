@@ -263,6 +263,15 @@ export function mergeCharacterRecords(snapshot, fromId, intoId, extraAlias = '')
         dst.baseSummary = src.baseSummary;
     }
 
+    // Merge verified worldbook IDs
+    const mergedLoreIds = Array.from(
+        new Set([...(dst.verifiedLoreIds || []), ...(src.verifiedLoreIds || [])]),
+    );
+    if (mergedLoreIds.length) {
+        dst.verifiedLoreIds = mergedLoreIds;
+        dst.loreVerified = true;
+    }
+
     // Merge floor stats & history chronologically
     dst.firstSeenFloor = Math.min(
         Number.isFinite(dst.firstSeenFloor) ? dst.firstSeenFloor : Infinity,
