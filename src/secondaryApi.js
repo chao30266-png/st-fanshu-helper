@@ -390,8 +390,10 @@ ${userPersona ? `- User 设定摘要：${userPersona}` : ''}
 - 如无日程变化，schedule_ops 返回 []。
 
 ## 三、人物识别、动态建档与演化规则
-1. confirmed_present_ids：从 local_candidates、tracked_roster、untracked_lore_roster 中选出**最新楼层实际出场或被重点提及的真实人物 ID**。
-2. rejected_non_character_ids：从 local_candidates 中指出**不是人物**的词条 ID（如纯地点、组织规则、物品、世界观设定等），以便自动过滤噪音。
+1. confirmed_present_ids：从 local_candidates、tracked_roster、untracked_lore_roster 中选出**最新楼层实际出场或被重点提及的真正「人物身份/人设档案」ID**。
+2. rejected_non_character_ids：从 local_candidates 中严格剔除**所有不属于「人物身份档案」的词条 ID**，包括：
+   - 角色的附属分析/机制/攻略类词条（如《XXX的心理分析》《XXX内心独白》《XXX好感阶段》《XXX行为逻辑》《XXX台词示例》《XXX剧情事件》《XXX日记/回忆》——即便标题包含人名也不是人物简介，必须剔除！）
+   - 地点、场景、建筑、组织规则、世界观总表、物品道具、文风规范、状态栏模板、思维链指令等。
 3. alias_matches：若最新楼层用简称/外号/头衔提到已知人物（local_candidates 未命中），输出 { "id", "matched_alias" }。
 4. new_characters：${settings?.allowAutoCreateNpc ? '若最新楼层（或作者注释）中出现不在已知列表里的**有姓名/固定称呼且有实质戏份或互动**的原创人物（排除一次性无名路人/服务员/路人甲），为其建档；否则返回 []。' : '当前已关闭自动建档，请始终返回 []。'}
 5. character_deltas：${settings?.trackCharacterChanges ? '仅当某人物在最新楼层发生了**明确且持久的变化**（外貌变化如剪发/留疤/换装特征、身份/职业/阵营变动、年龄增长、与User关系重大变化、重伤/失踪/被囚/死亡等状态变化、重要去向）时才输出增量字段；日常闲聊无实质变化请勿输出！仅填写发生变化的字段，未变化的字段省略。每条必须给 milestone 和原文 evidence。' : '当前已关闭变化追踪，请始终返回 []。'}
@@ -646,7 +648,7 @@ export function applyAnalysisResult({
         }
     }
 
-    // 3. Filter out rejected non-character worldbook IDs
+    // 3. Filter out rejected non-character worldbook IDs (and purge them from tracked worldbook roster)
     const rejectedSet = new Set(
         (Array.isArray(parsed?.rejected_non_character_ids)
             ? parsed.rejected_non_character_ids
@@ -654,6 +656,11 @@ export function applyAnalysisResult({
         ).map((x) => String(x || '').trim()),
     );
     snap.rejectedIds = Array.from(new Set([...(snap.rejectedIds || []), ...rejectedSet]));
+    for (const rid of rejectedSet) {
+        if (snap.characters[rid]?.source === 'worldbook') {
+            delete snap.characters[rid];
+        }
+    }
 
     // 4. Collect present character IDs (confirmed by API + non-rejected local hits + alias matches)
     const presentSet = new Set();

@@ -154,6 +154,53 @@ async function loadBookSafely(context, wiMod, bookName) {
 }
 
 /**
+ * Built-in smart heuristic for filtering out non-character lorebook entries
+ * (psychology analyses, affection stages, writing rules, scenes, locations, CG guides, etc.)
+ * even when their title contains a character's name (e.g. "xxx的心理分析").
+ */
+const SMART_NON_CHAR_TITLE_RE =
+    /(?:心理分析|心理描写|心理状态|心理活动|内心独白|内心活动|思维方式|思维链|行为模式|行为逻辑|行为锁|行动逻辑|性格分析|角色分析|人物分析|分析报告|深度剖析|好感|阶段|攻略|路线|结局|支线|主线|事件|剧情|触发|条件|判定|数值|属性|状态栏|变量|模板|系统|规则|指令|提示词|规范|文风|语言规范|写作|输出要求|指南|手册|注意事项|禁止|格式|台词|语录|对话示例|说话方式|口癖|声线|称呼规范|日记|回忆|聊天记录|世界观|背景设定|历史|年表|时间线|地图|地点|场所|建筑|设施|场景|地理|总表|百科|目录|索引|说明|注释|备忘|物品|道具|装备|技能|魔法|立绘|生图|画风|衣柜|穿搭|CG|NSFW|R18|COT|MVU|EJS|System|Rule|Style|Prompt|Format|Template|Analysis|Psychology|Guide|Stage|Event|Trigger|Affection|Dialogue|Location|Lore|Worldview)/i;
+
+/**
+ * Detect whether a lorebook entry is obviously a non-character system/analysis/guide entry.
+ * @param {string} comment
+ * @param {string} content
+ * @returns {boolean}
+ */
+export function isLikelyNonCharacterEntry(comment, content) {
+    const title = String(comment || '').trim();
+    if (title && SMART_NON_CHAR_TITLE_RE.test(title)) {
+        return true;
+    }
+
+    const text = String(content || '').trim();
+    if (!text) return true;
+
+    // Pure system/prompt instruction blocks
+    if (/^(?:\[?\s*system\b|you are\b|请严格遵守|写作要求|输出规范|思维链|不要输出|禁止)/i.test(text)) {
+        return true;
+    }
+
+    // Pure JSON / code / variable table entries
+    if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
+        try {
+            JSON.parse(text);
+            return true;
+        } catch {
+            // not pure JSON
+        }
+    }
+
+    // Heavy EJS / variable logic script with minimal prose
+    const ejsMatches = text.match(/<%[\s\S]*?%>/g);
+    if (ejsMatches && ejsMatches.join('').length > text.length * 0.45) {
+        return true;
+    }
+
+    return false;
+}
+
+/**
  * Normalize raw entry object from either named Worldbook or embedded character_book.
  * @param {object} rawEntry
  * @param {string} uid
@@ -161,9 +208,18 @@ async function loadBookSafely(context, wiMod, bookName) {
  * @param {string} origin
  * @param {RegExp|null} includeRe
  * @param {RegExp|null} excludeRe
+ * @param {boolean} smartFilter
  * @returns {object|null}
  */
-function normalizeLoreEntry(rawEntry, uid, bookName, origin, includeRe, excludeRe) {
+function normalizeLoreEntry(
+    rawEntry,
+    uid,
+    bookName,
+    origin,
+    includeRe,
+    excludeRe,
+    smartFilter = true,
+) {
     if (!rawEntry || typeof rawEntry !== 'object') return null;
     if (rawEntry.disable === true || rawEntry.enabled === false) return null;
 
@@ -179,6 +235,9 @@ function normalizeLoreEntry(rawEntry, uid, bookName, origin, includeRe, excludeR
         return null;
     }
     if (excludeRe && comment && excludeRe.test(comment)) {
+        return null;
+    }
+    if (smartFilter && isLikelyNonCharacterEntry(comment, content)) {
         return null;
     }
 
@@ -231,6 +290,7 @@ export async function buildLoreIndex(context, settings) {
     const wiMod = await getWorldInfoModule();
     const includeRe = safeCompileRegex(settings?.loreIncludeFilter || '', 'i');
     const excludeRe = safeCompileRegex(settings?.loreExcludeFilter || '', 'i');
+    const smartFilter = settings?.smartFilterNonChar !== false;
     const charScopeKey = getCharScopeKey(context);
 
     const entries = [];
@@ -290,6 +350,7 @@ export async function buildLoreIndex(context, settings) {
                     'embedded',
                     includeRe,
                     excludeRe,
+                    smartFilter,
                 );
                 if (norm) {
                     pushEntry(norm);
@@ -319,6 +380,7 @@ export async function buildLoreIndex(context, settings) {
                 origin,
                 includeRe,
                 excludeRe,
+                smartFilter,
             );
             if (norm) pushEntry(norm);
         }

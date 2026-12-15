@@ -129,7 +129,13 @@ function refreshUiFromState(markUnread = false) {
 
     const snapshot = getActiveSnapshot(context);
     const ignoredIds = getIgnoredIdsForCurrentChar(context, settings);
-    ui.setData({ snapshot, loreIndex, ignoredIds, markUnread });
+    ui.setData({
+        snapshot,
+        loreIndex,
+        ignoredIds,
+        userName: context.name1 || '',
+        markUnread,
+    });
     syncMainPromptInjection(context, snapshot);
 }
 
@@ -509,6 +515,7 @@ function syncSettingsControlsFromState() {
     setChecked('stsc_auto_analyze', s.autoAnalyze);
     setChecked('stsc_allow_auto_npc', s.allowAutoCreateNpc);
     setChecked('stsc_track_changes', s.trackCharacterChanges);
+    setChecked('stsc_smart_filter', s.smartFilterNonChar !== false);
 
     setValue('stsc_api_mode', s.apiMode);
     setValue('stsc_base_url', s.customApi.baseUrl);
@@ -543,7 +550,7 @@ const SETTINGS_PANEL_HTML = `
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.4)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.5)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -568,6 +575,10 @@ const SETTINGS_PANEL_HTML = `
                 <label class="checkbox_label" for="stsc_track_changes">
                     <input id="stsc_track_changes" type="checkbox" />
                     <span>允许副 API 追踪角色外貌/身份/年龄/关系/状态等剧情变化</span>
+                </label>
+                <label class="checkbox_label" for="stsc_smart_filter">
+                    <input id="stsc_smart_filter" type="checkbox" />
+                    <span>智能过滤非人物世界书（自动排除心理分析/好感阶段/剧情事件/规则/场景等）</span>
                 </label>
             </div>
 
@@ -739,6 +750,10 @@ async function mountSettingsPanel() {
     bindCheckbox('stsc_auto_analyze', 'autoAnalyze');
     bindCheckbox('stsc_allow_auto_npc', 'allowAutoCreateNpc');
     bindCheckbox('stsc_track_changes', 'trackCharacterChanges');
+    bindCheckbox('stsc_smart_filter', 'smartFilterNonChar', async () => {
+        await rebuildLoreIndex();
+        refreshUiFromState(false);
+    });
     bindCheckbox('stsc_show_badge', 'showBadgeCount', (s) => ui?.applySettings(s));
     bindCheckbox('stsc_inject_main', 'injectScheduleToMain', () => {
         syncMainPromptInjection(getContextSafe(), getActiveSnapshot(getContextSafe()));

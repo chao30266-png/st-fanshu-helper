@@ -6,8 +6,10 @@ import {
     SCHEDULE_TYPE_LABELS,
 } from './constants.js';
 import {
+    buildLorePreviewText,
     escapeHtml,
     formatCharacterForExport,
+    formatLoreToHtml,
     generateId,
     normalizeName,
     splitSpoilerContent,
@@ -44,6 +46,7 @@ export class CompanionUI {
         this.loreIndex = null;
         this.settings = null;
         this.ignoredIds = [];
+        this.userName = '';
 
         this.toastTimer = null;
         this.onResizeBound = () => {
@@ -465,10 +468,11 @@ export class CompanionUI {
         if (this.isOpen) this.render();
     }
 
-    setData({ snapshot, loreIndex, ignoredIds, markUnread = false }) {
+    setData({ snapshot, loreIndex, ignoredIds, userName = '', markUnread = false }) {
         this.snapshot = snapshot;
         this.loreIndex = loreIndex;
         this.ignoredIds = ignoredIds || [];
+        if (userName) this.userName = userName;
         if (markUnread && !this.isOpen) {
             this.hasUnread = true;
         }
@@ -544,14 +548,28 @@ export class CompanionUI {
         this.toastTimer = setTimeout(() => el.remove(), 2200);
     }
 
+    getVisibleTrackedCharacters() {
+        const snap = this.snapshot;
+        const loreIndex = this.loreIndex;
+        const ignoredSet = new Set(this.ignoredIds || []);
+        const rejectedSet = new Set(snap?.rejectedIds || []);
+        const smartOn = this.settings?.smartFilterNonChar !== false;
+
+        return Object.values(snap?.characters || {}).filter((c) => {
+            if (ignoredSet.has(c.id) || rejectedSet.has(c.id)) return false;
+            // If smart filtering excluded this worldbook entry in the rebuilt index, hide stale cached hits too
+            if (smartOn && c.source === 'worldbook' && loreIndex?.byId && !loreIndex.byId[c.id]) {
+                return false;
+            }
+            return true;
+        });
+    }
+
     render() {
         if (!this.root) return;
         const charCountEl = this.root.querySelector('[data-role="char-count"]');
         const schCountEl = this.root.querySelector('[data-role="sch-count"]');
-        const ignoredSet = new Set(this.ignoredIds || []);
-        const trackedVisible = Object.values(this.snapshot?.characters || {}).filter(
-            (c) => !ignoredSet.has(c.id),
-        ).length;
+        const trackedVisible = this.getVisibleTrackedCharacters().length;
 
         if (charCountEl) charCountEl.textContent = String(trackedVisible);
         if (schCountEl) schCountEl.textContent = String(this.getActiveScheduleCount());
@@ -746,7 +764,7 @@ export class CompanionUI {
             return;
         }
 
-        const trackedAll = Object.values(snap?.characters || {}).filter((c) => !ignoredSet.has(c.id));
+        const trackedAll = this.getVisibleTrackedCharacters();
 
         if (this.charFilter === 'evolved') {
             const evolved = trackedAll
@@ -824,7 +842,8 @@ export class CompanionUI {
                 loreEntry.content,
                 this.settings?.spoilerPatterns || '',
             );
-            previewParts.push(publicText.replace(/\s+/g, ' ').slice(0, 90));
+            const cleanPrev = buildLorePreviewText(publicText, this.userName, 88);
+            if (cleanPrev) previewParts.push(cleanPrev);
         }
 
         let detailHtml = '';
@@ -894,7 +913,11 @@ export class CompanionUI {
                     <div class="stsc-layer">
                         <div class="stsc-layer-title">📖 原始${source === 'card' ? '角色卡设定' : '世界书介绍'}</div>
                         ${metaLabel ? `<div class="stsc-lore-meta">来源：${escapeHtml(metaLabel)}</div>` : ''}
-                        <div class="stsc-lore-content">${escapeHtml(publicText || '（此条目全部内容已被隐藏规则折叠）')}</div>
+                        <div class="stsc-lore-content">${
+                            publicText
+                                ? formatLoreToHtml(publicText, this.userName)
+                                : '<p class="stsc-lore-p">（此条目全部内容已被隐藏规则折叠）</p>'
+                        }</div>
                         ${
                             hiddenBlocks.length
                                 ? `<button type="button" class="stsc-spoiler-btn" data-action="toggle-spoiler" data-id="${escapeHtml(rec.id)}">
@@ -902,7 +925,7 @@ export class CompanionUI {
                                    </button>
                                    ${
                                        showSpoiler
-                                           ? `<div class="stsc-spoiler-box">${escapeHtml(hiddenBlocks.join('\n\n---\n\n'))}</div>`
+                                           ? `<div class="stsc-spoiler-box">${formatLoreToHtml(hiddenBlocks.join('\n\n---\n\n'), this.userName)}</div>`
                                            : ''
                                    }`
                                 : ''
@@ -913,7 +936,7 @@ export class CompanionUI {
                 staticLayerHtml = `
                     <div class="stsc-layer">
                         <div class="stsc-layer-title">📝 初始人物档案（${escapeHtml(CHAR_SOURCE_LABELS[source] || source)}）</div>
-                        <div class="stsc-lore-content">${escapeHtml(rec.baseSummary)}</div>
+                        <div class="stsc-lore-content">${formatLoreToHtml(rec.baseSummary, this.userName)}</div>
                     </div>
                 `;
             }

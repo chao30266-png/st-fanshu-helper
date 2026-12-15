@@ -230,6 +230,171 @@ export function deriveDisplayName(comment, keys = []) {
 }
 
 /**
+ * Strip technical metadata/template wrappers (HTML comments, EJS tags, XML profile wrappers)
+ * and resolve {{user}} macro for clean reader-friendly display.
+ * @param {string} rawText
+ * @param {string} [userName]
+ * @returns {string}
+ */
+export function sanitizeLoreForDisplay(rawText, userName = '') {
+    if (!rawText || typeof rawText !== 'string') return '';
+    let text = rawText;
+
+    // Remove HTML comments like <!-- Lorebook Metadata ... -->
+    text = text.replace(/<!--[\s\S]*?-->/g, '');
+    // Remove EJS control blocks like <% if (...) { %> / <% } %>
+    text = text.replace(/<%[\s\S]*?%>/g, '');
+    // Remove outer XML wrapper tags like <character_profile ...> or </character_profile>
+    text = text.replace(/<\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s+[^>]*)?>/g, '');
+
+    if (userName && userName.trim()) {
+        text = text.replace(/\{\{\s*user\s*\}\}/gi, userName.trim());
+    }
+
+    return text
+        .replace(/\r\n?/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+/**
+ * Clean single-line preview snippet for collapsed character cards.
+ * @param {string} rawText
+ * @param {string} [userName]
+ * @param {number} [maxLen]
+ * @returns {string}
+ */
+export function buildLorePreviewText(rawText, userName = '', maxLen = 88) {
+    const clean = sanitizeLoreForDisplay(rawText, userName)
+        .replace(/^#{1,6}\s*/gm, '')
+        .replace(/^[\[【][^\]】]{1,20}[\]】]\s*$/gm, '')
+        .replace(/^[\-\*•]\s*/gm, '')
+        .replace(/\*\*(.*?)\*\*/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+}
+
+/**
+ * Apply safe inline markdown styling (bold) on ALREADY HTML-escaped text.
+ * @param {string} escapedText
+ * @returns {string}
+ */
+function formatInlineEscaped(escapedText) {
+    return escapedText.replace(/\*\*(.+?)\*\*/g, '<strong class="stsc-lore-strong">$1</strong>');
+}
+
+/**
+ * Convert raw World Info / Character Card markdown/YAML/bracket text into
+ * clean, spacious, XSS-safe HTML blocks for comfortable reading on mobile & desktop.
+ * @param {string} rawText
+ * @param {string} [userName]
+ * @returns {string}
+ */
+export function formatLoreToHtml(rawText, userName = '') {
+    const cleaned = sanitizeLoreForDisplay(rawText, userName);
+    if (!cleaned) return '';
+
+    const lines = cleaned.split('\n');
+    const blocks = [];
+    let paragraphBuf = [];
+
+    const flushParagraph = () => {
+        if (!paragraphBuf.length) return;
+        const joined = paragraphBuf.join('\n');
+        blocks.push(`<p class="stsc-lore-p">${formatInlineEscaped(escapeHtml(joined)).replace(/\n/g, '<br>')}</p>`);
+        paragraphBuf = [];
+    };
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+            flushParagraph();
+            continue;
+        }
+
+        // Horizontal divider
+        if (/^[-=*_]{3,}$/.test(line)) {
+            flushParagraph();
+            blocks.push('<hr class="stsc-lore-hr" />');
+            continue;
+        }
+
+        // Markdown heading: # / ## / ###
+        const mdHeading = line.match(/^#{1,6}\s+(.+)$/);
+        if (mdHeading) {
+            flushParagraph();
+            const title = mdHeading[1].replace(/\*\*/g, '').trim();
+            blocks.push(`<div class="stsc-lore-h">${escapeHtml(title)}</div>`);
+            continue;
+        }
+
+        // Standalone bracketed section heading: [基础信息] / 【外貌特征】
+        const bracketHeading = line.match(/^(?:[■◆●▪★]\s*)?[\[【]([^\]】]{1,28})[\]】]\s*[:：]?$/);
+        if (bracketHeading) {
+            flushParagraph();
+            blocks.push(`<div class="stsc-lore-h">${escapeHtml(bracketHeading[1].trim())}</div>`);
+            continue;
+        }
+
+        // Numbered item: 1. xxx / 2、xxx
+        const numMatch = line.match(/^(\d+[.、)）])\s+(.+)$/);
+        if (numMatch) {
+            flushParagraph();
+            const body = numMatch[2].trim();
+            const kv = body.match(/^(?:\*\*)?([^:：*]{1,18})(?:\*\*)?\s*[:：]\s*(.+)$/);
+            if (kv) {
+                blocks.push(
+                    `<div class="stsc-lore-li"><span class="stsc-lore-num">${escapeHtml(numMatch[1])}</span><span class="stsc-lore-li-text"><span class="stsc-lore-k">${escapeHtml(kv[1].trim())}：</span>${formatInlineEscaped(escapeHtml(kv[2].trim()))}</span></div>`,
+                );
+            } else {
+                blocks.push(
+                    `<div class="stsc-lore-li"><span class="stsc-lore-num">${escapeHtml(numMatch[1])}</span><span class="stsc-lore-li-text">${formatInlineEscaped(escapeHtml(body))}</span></div>`,
+                );
+            }
+            continue;
+        }
+
+        // Bullet item (- / * / • / ·) -> check if it's a Key: Value attribute
+        const bulletMatch = line.match(/^[\-\*•·▪]\s+(.+)$/);
+        if (bulletMatch) {
+            flushParagraph();
+            const body = bulletMatch[1].trim();
+            const kv = body.match(/^(?:\*\*)?([^:：*]{1,18})(?:\*\*)?\s*[:：]\s*(.+)$/);
+            if (kv) {
+                blocks.push(
+                    `<div class="stsc-lore-kv"><span class="stsc-lore-k">${escapeHtml(kv[1].trim())}</span><span class="stsc-lore-v">${formatInlineEscaped(escapeHtml(kv[2].trim()))}</span></div>`,
+                );
+            } else {
+                blocks.push(
+                    `<div class="stsc-lore-li"><span class="stsc-lore-bullet">•</span><span class="stsc-lore-li-text">${formatInlineEscaped(escapeHtml(body))}</span></div>`,
+                );
+            }
+            continue;
+        }
+
+        // Plain Key: Value line (e.g. 姓名：橘栞 / **身份**：学生会长)
+        const plainKv = line.match(/^(?:\*\*)?([^:：*。！？；，,\s][^:：*。！？]{0,16})(?:\*\*)?\s*[:：]\s*(.+)$/);
+        if (plainKv && !/^https?$/i.test(plainKv[1].trim())) {
+            flushParagraph();
+            blocks.push(
+                `<div class="stsc-lore-kv"><span class="stsc-lore-k">${escapeHtml(plainKv[1].trim())}</span><span class="stsc-lore-v">${formatInlineEscaped(escapeHtml(plainKv[2].trim()))}</span></div>`,
+            );
+            continue;
+        }
+
+        // Regular prose line (split long dense paragraphs nicely per line if preceded by sentence end)
+        if (paragraphBuf.length > 0) {
+            flushParagraph();
+        }
+        paragraphBuf.push(line);
+    }
+
+    flushParagraph();
+    return blocks.join('');
+}
+
+/**
  * Split lorebook text into public text and hidden/spoiler blocks.
  * @param {string} content
  * @param {string} spoilerPatternStr
