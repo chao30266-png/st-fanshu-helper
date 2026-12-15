@@ -58,7 +58,7 @@
     color: var(--stsc-text);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     cursor: pointer;
-    z-index: 25000;
+    z-index: 99989;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -135,39 +135,43 @@
 }
 
 /* ==========================================================================
-   Centered Floating Window Overlay & Card (小悬浮窗)
-   Uses CSS Grid with 1fr body so scrolling works natively on iOS Safari & PC.
+   Centered Floating Window Backdrop & Card (小悬浮窗)
+   Explicit pixel geometry set by JS (same proven mechanism as .stsc-fab)
+   so third-party SillyTavern themes / mobile body heights can never shift it.
    ========================================================================== */
 #stsc-root .stsc-win-overlay {
     display: none;
-    position: fixed;
+    position: fixed !important;
     top: 0;
     left: 0;
-    right: 0;
-    bottom: 0;
-    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
-    background: rgba(5, 7, 12, 0.48);
-    z-index: 25001;
-    align-items: center;
-    justify-content: center;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    background: rgba(5, 7, 12, 0.5);
+    z-index: 99990;
 }
 
 #stsc-root.stsc-open .stsc-win-overlay {
-    display: flex;
+    display: block !important;
 }
 
 #stsc-root .stsc-win {
-    position: relative;
-    width: min(var(--stsc-win-width), 92vw);
-    height: min(620px, 78vh);
-    height: min(620px, 78dvh);
+    display: none;
+    position: fixed !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
     background: var(--stsc-bg);
     border: 1px solid var(--stsc-border-strong);
     border-radius: 14px;
     box-shadow: var(--stsc-shadow);
-    display: grid;
-    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+    z-index: 99991;
+    flex-direction: column;
     overflow: hidden;
+}
+
+#stsc-root.stsc-open .stsc-win {
+    display: flex !important;
 }
 
 /* Header */
@@ -179,6 +183,7 @@
     padding: 11px 12px;
     border-bottom: 1px solid var(--stsc-border);
     background: var(--stsc-bg-panel);
+    flex: 0 0 auto;
 }
 
 #stsc-root .stsc-header-left {
@@ -271,6 +276,7 @@
     padding: 8px 10px;
     border-bottom: 1px solid var(--stsc-border);
     background: #181c26;
+    flex: 0 0 auto;
 }
 
 #stsc-root .stsc-tab-btn {
@@ -311,6 +317,10 @@
 }
 
 /* Banner */
+#stsc-root .stsc-banner-slot {
+    flex: 0 0 auto;
+}
+
 #stsc-root .stsc-banner-slot:empty {
     display: none;
 }
@@ -355,6 +365,7 @@
     flex-direction: column;
     gap: 7px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    flex: 0 0 auto;
 }
 
 #stsc-root .stsc-search-wrap {
@@ -436,9 +447,10 @@
     color: var(--stsc-text-dim);
 }
 
-/* Scrollable Main List (1fr grid row — guaranteed native touch scrolling) */
+/* Scrollable Main List (flex: 1 1 0 inside explicit-height window -> smooth iOS scrolling) */
 #stsc-root .stsc-win-body {
     display: block;
+    flex: 1 1 0;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
@@ -854,6 +866,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex: 0 0 auto;
 }
 
 #stsc-root .stsc-footer-info {
@@ -879,6 +892,16 @@
 /* ==========================================================================
    Sub-Modal inside Floating Window
    ========================================================================== */
+#stsc-root [data-role="modal-slot"] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 10;
+}
+
 #stsc-root .stsc-modal-overlay {
     position: absolute;
     top: 0;
@@ -886,6 +909,7 @@
     right: 0;
     bottom: 0;
     background: rgba(8, 10, 16, 0.8);
+    pointer-events: auto;
     z-index: 10;
     display: flex;
     align-items: center;

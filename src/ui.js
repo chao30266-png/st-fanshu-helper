@@ -46,7 +46,10 @@ export class CompanionUI {
         this.ignoredIds = [];
 
         this.toastTimer = null;
-        this.onResizeBound = () => this.positionFab();
+        this.onResizeBound = () => {
+            this.positionFab();
+            if (this.isOpen) this.positionWindow();
+        };
     }
 
     mount(settings) {
@@ -64,50 +67,49 @@ export class CompanionUI {
                 <span class="stsc-fab-badge is-empty">0</span>
                 <span class="stsc-fab-dot"></span>
             </button>
-            <div class="stsc-win-overlay" data-role="overlay">
-                <div class="stsc-win" role="dialog" aria-label="番薯小助手悬浮窗">
-                    <div class="stsc-header">
-                        <div class="stsc-header-left">
-                            <span class="stsc-title">🍠 番薯小助手</span>
-                            <span class="stsc-status-pill" data-role="status-pill">就绪</span>
-                        </div>
-                        <div class="stsc-header-actions">
-                            <button type="button" class="stsc-icon-btn" data-action="reanalyze" title="重新扫描并调用副API分析本楼">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                    <polyline points="23 4 23 10 17 10"></polyline>
-                                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                                </svg>
-                            </button>
-                            <button type="button" class="stsc-icon-btn" data-action="open-settings" title="打开插件设置">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="3"></circle>
-                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                                </svg>
-                            </button>
-                            <button type="button" class="stsc-icon-btn" data-action="close-window" title="关闭">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                                </svg>
-                            </button>
-                        </div>
+            <div class="stsc-win-overlay" data-role="overlay"></div>
+            <div class="stsc-win" role="dialog" aria-label="番薯小助手悬浮窗">
+                <div class="stsc-header">
+                    <div class="stsc-header-left">
+                        <span class="stsc-title">🍠 番薯小助手</span>
+                        <span class="stsc-status-pill" data-role="status-pill">就绪</span>
                     </div>
-                    <div class="stsc-tabs">
-                        <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
-                            <span>人物速查</span>
-                            <span class="stsc-tab-count" data-role="char-count">0</span>
+                    <div class="stsc-header-actions">
+                        <button type="button" class="stsc-icon-btn" data-action="reanalyze" title="重新扫描并调用副API分析本楼">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                            </svg>
                         </button>
-                        <button type="button" class="stsc-tab-btn" data-tab="schedules">
-                            <span>User 日程</span>
-                            <span class="stsc-tab-count" data-role="sch-count">0</span>
+                        <button type="button" class="stsc-icon-btn" data-action="open-settings" title="打开插件设置">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                            </svg>
+                        </button>
+                        <button type="button" class="stsc-icon-btn" data-action="close-window" title="关闭">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
                         </button>
                     </div>
-                    <div class="stsc-banner-slot" data-role="banner-slot"></div>
-                    <div class="stsc-toolbar" data-role="toolbar"></div>
-                    <div class="stsc-win-body" data-role="body"></div>
-                    <div class="stsc-footer" data-role="footer"></div>
-                    <div data-role="modal-slot"></div>
                 </div>
+                <div class="stsc-tabs">
+                    <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
+                        <span>人物速查</span>
+                        <span class="stsc-tab-count" data-role="char-count">0</span>
+                    </button>
+                    <button type="button" class="stsc-tab-btn" data-tab="schedules">
+                        <span>User 日程</span>
+                        <span class="stsc-tab-count" data-role="sch-count">0</span>
+                    </button>
+                </div>
+                <div class="stsc-banner-slot" data-role="banner-slot"></div>
+                <div class="stsc-toolbar" data-role="toolbar"></div>
+                <div class="stsc-win-body" data-role="body"></div>
+                <div class="stsc-footer" data-role="footer"></div>
+                <div data-role="modal-slot"></div>
             </div>
         `;
 
@@ -115,7 +117,10 @@ export class CompanionUI {
         this.root = root;
 
         this.positionFab();
+        this.positionWindow();
         window.addEventListener('resize', this.onResizeBound);
+        window.visualViewport?.addEventListener?.('resize', this.onResizeBound);
+        window.visualViewport?.addEventListener?.('scroll', this.onResizeBound);
 
         const fab = root.querySelector('.stsc-fab');
         this.bindFab(fab);
@@ -139,6 +144,39 @@ export class CompanionUI {
         const top = Math.max(54, Math.min(vh - size - 16, (yPct / 100) * (vh - size)));
         fab.style.left = `${Math.round(left)}px`;
         fab.style.top = `${Math.round(top)}px`;
+    }
+
+    positionWindow() {
+        const overlay = this.root?.querySelector('[data-role="overlay"]');
+        const win = this.root?.querySelector('.stsc-win');
+        if (!overlay || !win) return;
+
+        const vv = window.visualViewport;
+        const vw = Math.max(240, Math.round(vv?.width || window.innerWidth || 390));
+        const vh = Math.max(360, Math.round(vv?.height || window.innerHeight || 740));
+        const offX = Math.round(vv?.offsetLeft || 0);
+        const offY = Math.round(vv?.offsetTop || 0);
+
+        // Explicit pixel overlay covers entire live viewport (never collapses on bottom:0 themes)
+        overlay.style.left = `${offX}px`;
+        overlay.style.top = `${offY}px`;
+        overlay.style.width = `${vw}px`;
+        overlay.style.height = `${vh}px`;
+
+        const maxW = Number(this.settings?.windowWidth) || 410;
+        const winW = Math.max(280, Math.min(maxW, Math.floor(vw * 0.92)));
+        let winH = Math.max(300, Math.min(620, Math.floor(vh * 0.76)));
+        const left = offX + Math.floor((vw - winW) / 2);
+        const top = offY + Math.max(48, Math.floor((vh - winH) / 2));
+        const maxBottom = offY + vh - 12;
+        if (top + winH > maxBottom) {
+            winH = Math.max(240, maxBottom - top);
+        }
+
+        win.style.left = `${left}px`;
+        win.style.top = `${top}px`;
+        win.style.width = `${winW}px`;
+        win.style.height = `${winH}px`;
     }
 
     bindFab(fab) {
@@ -362,6 +400,7 @@ export class CompanionUI {
         if (this.isOpen) {
             this.openedAt = Date.now();
             this.hasUnread = false;
+            this.positionWindow();
         }
         this.root.classList.toggle('stsc-open', this.isOpen);
         this.updateFabIndicators();
@@ -380,6 +419,7 @@ export class CompanionUI {
         this.root.classList.toggle('stsc-hidden', !settings.enabled);
         this.root.style.setProperty('--stsc-win-width', `${settings.windowWidth || 410}px`);
         this.positionFab();
+        if (this.isOpen) this.positionWindow();
         this.updateFabIndicators();
         if (this.isOpen) this.render();
     }
