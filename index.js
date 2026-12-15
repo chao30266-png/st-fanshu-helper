@@ -31,7 +31,9 @@ import {
     runSecondaryAnalysis,
     testSecondaryApiConnection,
 } from './src/secondaryApi.js';
-import { CompanionUI } from './src/ui.js';
+import { CompanionUI } from './src/ui.js?v=1.0.2';
+
+const PLUGIN_VERSION = '1.0.2';
 
 /**
  * 番薯小助手 (st-fanshu-helper) — Main Entry Point
@@ -721,11 +723,13 @@ function createUiInstance() {
         },
         onOpenSettings() {
             const extBtn = document.getElementById('extensions-settings-button');
+            const extToggle = extBtn?.querySelector('.drawer-toggle') || extBtn;
+            const extIcon = extBtn?.querySelector('.drawer-icon') || extBtn;
             const drawerToggle = document.querySelector('.stsc-settings .inline-drawer-toggle');
             const drawerContent = document.querySelector('.stsc-settings .inline-drawer-content');
-            if (window.innerWidth < 768) ui.setOpen(false);
-            if (extBtn && !extBtn.classList.contains('openIcon')) {
-                extBtn.click();
+            ui.setOpen(false);
+            if (extToggle && extIcon && !extIcon.classList.contains('openIcon')) {
+                extToggle.click();
             }
             setTimeout(() => {
                 if (drawerToggle && drawerContent && getComputedStyle(drawerContent).display === 'none') {
@@ -735,7 +739,7 @@ function createUiInstance() {
                     behavior: 'smooth',
                     block: 'start',
                 });
-            }, 120);
+            }, 150);
         },
         async onReanalyze() {
             const context = getContextSafe();
@@ -902,6 +906,17 @@ async function initExtension() {
         return;
     }
     initialized = true;
+
+    // Ensure mobile browsers (especially iOS Safari) pick up the latest stylesheet after extension updates
+    try {
+        const link = document.querySelector('link[href*="st-fanshu-helper/style.css"]');
+        if (link && !link.href.includes(`v=${PLUGIN_VERSION}`)) {
+            const cleanHref = link.href.split('?')[0];
+            link.href = `${cleanHref}?v=${PLUGIN_VERSION}`;
+        }
+    } catch {
+        // ignore
+    }
 
     const settings = getSettings();
     ui = createUiInstance();
