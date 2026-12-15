@@ -370,6 +370,36 @@ export class CompanionUI {
                     };
                     this.renderModal();
                     break;
+                case 'open-full-settings':
+                    this.modalState = null;
+                    this.renderModal();
+                    this.cb.onOpenFullSettings?.();
+                    break;
+                case 'modal-fetch-models':
+                    this.handleModalFetchModels();
+                    break;
+                case 'modal-test-api':
+                    this.handleModalTestApi();
+                    break;
+                case 'modal-pick-model': {
+                    const picked = (target.dataset.model || '').trim();
+                    if (picked && this.modalState?.type === 'api_config') {
+                        this.modalState.data.model = picked;
+                        this.modalState.data.showPicker = false;
+                        const inputEl = this.root.querySelector('#stsc-ma-model');
+                        if (inputEl) inputEl.value = picked;
+                        this.renderModal();
+                        this.showToast(`已选中：${picked}`);
+                    }
+                    break;
+                }
+                case 'modal-toggle-picker':
+                    if (this.modalState?.type === 'api_config') {
+                        this.syncApiModalDraftFromDom();
+                        this.modalState.data.showPicker = !this.modalState.data.showPicker;
+                        this.renderModal();
+                    }
+                    break;
                 case 'close-modal':
                     this.modalState = null;
                     this.renderModal();
@@ -390,6 +420,17 @@ export class CompanionUI {
                     clearBtn.style.display = this.searchQuery ? '' : 'none';
                 }
                 this.renderBody();
+            } else if (e.target.matches('#stsc-ma-filter') && this.modalState?.type === 'api_config') {
+                this.modalState.data.modelFilter = e.target.value || '';
+                this.renderApiModalListOnly();
+            }
+        });
+
+        this.root.addEventListener('change', (e) => {
+            if (e.target.matches('#stsc-ma-mode') && this.modalState?.type === 'api_config') {
+                this.syncApiModalDraftFromDom();
+                this.modalState.data.apiMode = e.target.value === 'profile' ? 'profile' : 'custom';
+                this.renderModal();
             }
         });
     }
@@ -1143,6 +1184,110 @@ export class CompanionUI {
         this.renderModal();
     }
 
+    openApiConfigModal({ settings, profiles }) {
+        this.modalState = {
+            type: 'api_config',
+            data: {
+                apiMode: settings?.apiMode || 'custom',
+                baseUrl: settings?.customApi?.baseUrl || '',
+                apiKey: settings?.customApi?.apiKey || '',
+                model: settings?.customApi?.model || '',
+                cachedModels: Array.isArray(settings?.customApi?.cachedModels)
+                    ? settings.customApi.cachedModels.slice()
+                    : [],
+                profileId: settings?.profileId || '',
+                profiles: Array.isArray(profiles) ? profiles : [],
+                showPicker: false,
+                modelFilter: '',
+                statusMsg: '',
+                statusOk: true,
+            },
+        };
+        this.renderModal();
+    }
+
+    syncApiModalDraftFromDom() {
+        if (this.modalState?.type !== 'api_config') return;
+        const d = this.modalState.data;
+        const getVal = (id) => this.root.querySelector(`#${id}`)?.value;
+        if (getVal('stsc-ma-mode') !== undefined) d.apiMode = getVal('stsc-ma-mode');
+        if (getVal('stsc-ma-url') !== undefined) d.baseUrl = getVal('stsc-ma-url').trim();
+        if (getVal('stsc-ma-key') !== undefined) d.apiKey = getVal('stsc-ma-key').trim();
+        if (getVal('stsc-ma-model') !== undefined) d.model = getVal('stsc-ma-model').trim();
+        if (getVal('stsc-ma-profile') !== undefined) d.profileId = getVal('stsc-ma-profile');
+    }
+
+    renderApiModalListOnly() {
+        if (this.modalState?.type !== 'api_config') return;
+        const listEl = this.root?.querySelector('#stsc-ma-list');
+        if (!listEl) return;
+        const d = this.modalState.data;
+        const q = (d.modelFilter || '').trim().toLowerCase();
+        const filtered = q
+            ? d.cachedModels.filter((m) => m.toLowerCase().includes(q))
+            : d.cachedModels;
+        if (!filtered.length) {
+            listEl.innerHTML = `<div class="stsc-empty" style="padding:12px;">没有匹配的模型</div>`;
+            return;
+        }
+        listEl.innerHTML = filtered
+            .map(
+                (m) =>
+                    `<button type="button" class="stsc-mini-btn ${m === d.model ? 'is-primary' : ''}" data-action="modal-pick-model" data-model="${escapeHtml(m)}" style="width:100%;text-align:left;word-break:break-all;margin:2px 0;">${m === d.model ? '✓ ' : ''}${escapeHtml(m)}</button>`,
+            )
+            .join('');
+    }
+
+    async handleModalFetchModels() {
+        if (this.modalState?.type !== 'api_config') return;
+        this.syncApiModalDraftFromDom();
+        const d = this.modalState.data;
+        d.statusOk = true;
+        d.statusMsg = '正在拉取模型列表...';
+        this.renderModal();
+        try {
+            const models = await this.cb.onFetchModelsFromModal?.({
+                baseUrl: d.baseUrl,
+                apiKey: d.apiKey,
+            });
+            d.cachedModels = Array.isArray(models) ? models : [];
+            d.modelFilter = '';
+            d.showPicker = d.cachedModels.length > 0;
+            d.statusOk = true;
+            d.statusMsg = d.cachedModels.length
+                ? `拉取成功，共 ${d.cachedModels.length} 个模型，直接点下方列表选择：`
+                : '接口返回成功，但模型列表为空，请手动输入模型名';
+        } catch (err) {
+            d.statusOk = false;
+            d.statusMsg = err?.message || '拉取模型失败';
+        }
+        this.renderModal();
+    }
+
+    async handleModalTestApi() {
+        if (this.modalState?.type !== 'api_config') return;
+        this.syncApiModalDraftFromDom();
+        const d = this.modalState.data;
+        d.statusOk = true;
+        d.statusMsg = '正在测试副 API 连接...';
+        this.renderModal();
+        try {
+            const reply = await this.cb.onTestApiFromModal?.({
+                apiMode: d.apiMode,
+                baseUrl: d.baseUrl,
+                apiKey: d.apiKey,
+                model: d.model,
+                profileId: d.profileId,
+            });
+            d.statusOk = true;
+            d.statusMsg = `连接成功！响应：${reply}`;
+        } catch (err) {
+            d.statusOk = false;
+            d.statusMsg = `连接失败：${err?.message || err}`;
+        }
+        this.renderModal();
+    }
+
     renderModal() {
         const slot = this.root?.querySelector('[data-role="modal-slot"]');
         if (!slot) return;
@@ -1317,6 +1462,93 @@ export class CompanionUI {
                     <button type="button" class="stsc-primary-btn" data-action="submit-modal" ${candidates.length ? '' : 'disabled'}>确认合并</button>
                 </div>
             `;
+        } else if (type === 'api_config') {
+            const isProfile = data.apiMode === 'profile';
+            const models = data.cachedModels || [];
+            const q = (data.modelFilter || '').trim().toLowerCase();
+            const filtered = q ? models.filter((m) => m.toLowerCase().includes(q)) : models;
+            inner = `
+                <div class="stsc-modal-title">
+                    <span>⚙️ 副 API 快捷配置</span>
+                    <button type="button" class="stsc-icon-btn" data-action="close-modal">✕</button>
+                </div>
+                <div class="stsc-field">
+                    <label>副 API 接入方式</label>
+                    <select id="stsc-ma-mode">
+                        <option value="custom" ${!isProfile ? 'selected' : ''}>独立 OpenAI 兼容接口（URL + Key + 模型）</option>
+                        <option value="profile" ${isProfile ? 'selected' : ''}>酒馆 Connection Profile（免跨域）</option>
+                    </select>
+                </div>
+                ${
+                    !isProfile
+                        ? `
+                    <div class="stsc-field">
+                        <label>接口地址（Base URL）</label>
+                        <input type="text" id="stsc-ma-url" value="${escapeHtml(data.baseUrl || '')}" placeholder="例如：https://api.deepseek.com/v1" />
+                    </div>
+                    <div class="stsc-field">
+                        <label>API Key</label>
+                        <input type="password" id="stsc-ma-key" value="${escapeHtml(data.apiKey || '')}" placeholder="sk-..." />
+                    </div>
+                    <div class="stsc-field">
+                        <label>副模型名称（Model）</label>
+                        <input type="text" id="stsc-ma-model" value="${escapeHtml(data.model || '')}" placeholder="手动输入或点击下方拉取模型" />
+                        <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;">
+                            <button type="button" class="stsc-mini-btn is-primary" data-action="modal-fetch-models">拉取模型</button>
+                            ${models.length ? `<button type="button" class="stsc-mini-btn" data-action="modal-toggle-picker">${data.showPicker ? '收起模型列表' : `展开模型列表 (${models.length})`}</button>` : ''}
+                        </div>
+                    </div>
+                    ${
+                        data.showPicker && models.length
+                            ? `<div style="border:1px solid rgba(110,168,254,0.4);border-radius:8px;padding:7px;background:#0e121b;">
+                                   <input type="text" id="stsc-ma-filter" value="${escapeHtml(data.modelFilter || '')}" placeholder="输入关键词筛选（如 flash / deepseek）..." style="width:100%;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.16);background:#171c28;color:#eef1f7;font-size:12.5px;margin-bottom:6px;" />
+                                   <div id="stsc-ma-list" style="max-height:170px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;">
+                                       ${
+                                           filtered.length
+                                               ? filtered
+                                                     .map(
+                                                         (m) =>
+                                                             `<button type="button" class="stsc-mini-btn ${m === data.model ? 'is-primary' : ''}" data-action="modal-pick-model" data-model="${escapeHtml(m)}" style="width:100%;text-align:left;word-break:break-all;margin:2px 0;">${m === data.model ? '✓ ' : ''}${escapeHtml(m)}</button>`,
+                                                     )
+                                                     .join('')
+                                               : '<div class="stsc-empty" style="padding:12px;">没有匹配的模型</div>'
+                                       }
+                                   </div>
+                               </div>`
+                            : ''
+                    }
+                `
+                        : `
+                    <div class="stsc-field">
+                        <label>选择酒馆 Connection Profile</label>
+                        <select id="stsc-ma-profile">
+                            <option value="">— 请选择连接配置 —</option>
+                            ${(data.profiles || [])
+                                .map(
+                                    (p) =>
+                                        `<option value="${escapeHtml(p.id)}" ${p.id === data.profileId ? 'selected' : ''}>${escapeHtml(p.model ? `${p.name} (${p.model})` : p.name)}</option>`,
+                                )
+                                .join('')}
+                        </select>
+                    </div>
+                `
+                }
+                ${
+                    data.statusMsg
+                        ? `<div class="stsc-banner ${data.statusOk ? 'is-warn' : 'is-error'}" style="margin:0;"><span>${escapeHtml(data.statusMsg)}</span></div>`
+                        : ''
+                }
+                <div class="stsc-modal-actions" style="justify-content:space-between;flex-wrap:wrap;">
+                    <div style="display:flex;gap:6px;">
+                        <button type="button" class="stsc-mini-btn" data-action="modal-test-api">测试连接</button>
+                        <button type="button" class="stsc-mini-btn" data-action="open-full-settings">全部设置</button>
+                    </div>
+                    <div style="display:flex;gap:6px;">
+                        <button type="button" class="stsc-mini-btn" data-action="close-modal">取消</button>
+                        <button type="button" class="stsc-primary-btn" data-action="submit-modal">保存</button>
+                    </div>
+                </div>
+            `;
         } else if (type === 'edit_time') {
             inner = `
                 <div class="stsc-modal-title">
@@ -1404,6 +1636,18 @@ export class CompanionUI {
             this.modalState = null;
             this.renderModal();
             this.cb.onMergeCharacter?.(data.fromId, intoId);
+        } else if (type === 'api_config') {
+            this.syncApiModalDraftFromDom();
+            const d = this.modalState.data;
+            this.modalState = null;
+            this.renderModal();
+            this.cb.onSaveApiConfig?.({
+                apiMode: d.apiMode,
+                baseUrl: d.baseUrl,
+                apiKey: d.apiKey,
+                model: d.model,
+                profileId: d.profileId,
+            });
         } else if (type === 'edit_time') {
             const storyTime = val('stsc-mt-time');
             this.modalState = null;

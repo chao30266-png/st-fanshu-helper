@@ -539,16 +539,176 @@ function syncSettingsControlsFromState() {
     setValue('stsc_inject_depth', s.injectDepth);
 }
 
+const SETTINGS_PANEL_HTML = `
+<div class="stsc-settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>🍠 番薯小助手 · 日程与人物手账 (v1.1.4)</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">基础开关（完全零侵入正文）</div>
+                <label class="checkbox_label" for="stsc_enabled">
+                    <input id="stsc_enabled" type="checkbox" />
+                    <span>启用插件与 🍠 悬浮球</span>
+                </label>
+                <label class="checkbox_label" for="stsc_auto_local_scan">
+                    <input id="stsc_auto_local_scan" type="checkbox" />
+                    <span>正文输出后自动本地扫描世界书（零延迟、零消耗）</span>
+                </label>
+                <label class="checkbox_label" for="stsc_auto_analyze">
+                    <input id="stsc_auto_analyze" type="checkbox" />
+                    <span>正文输出后自动调用副 API 提取日程与人物演化</span>
+                </label>
+                <label class="checkbox_label" for="stsc_allow_auto_npc">
+                    <input id="stsc_allow_auto_npc" type="checkbox" />
+                    <span>允许副 API 为正文/玩家自创的非世界书重要角色自动建档</span>
+                </label>
+                <label class="checkbox_label" for="stsc_track_changes">
+                    <input id="stsc_track_changes" type="checkbox" />
+                    <span>允许副 API 追踪角色外貌/身份/年龄/关系/状态等剧情变化</span>
+                </label>
+            </div>
+
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">副 API 配置（不消耗昂贵的主 API 额度）</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_api_mode">副 API 接入方式</label>
+                    <select id="stsc_api_mode" class="text_pole">
+                        <option value="custom">独立 OpenAI 兼容接口（Base URL + Key + 模型）</option>
+                        <option value="profile">复用酒馆 Connection Manager 连接配置（免跨域）</option>
+                    </select>
+                </div>
+
+                <div id="stsc_custom_api_block">
+                    <div class="stsc-settings-field">
+                        <label for="stsc_base_url">接口地址（Base URL）</label>
+                        <input id="stsc_base_url" type="text" class="text_pole" placeholder="例如：https://api.deepseek.com/v1 或中转地址" />
+                        <div class="stsc-settings-hint">支持自动补全 /v1/chat/completions；如浏览器提示 CORS 跨域，请改用“酒馆连接配置 Profile”模式。</div>
+                    </div>
+                    <div class="stsc-settings-field">
+                        <label for="stsc_api_key">API Key</label>
+                        <input id="stsc_api_key" type="password" class="text_pole" placeholder="sk-..." autocomplete="off" />
+                    </div>
+                    <div class="stsc-settings-field">
+                        <label for="stsc_model">副模型名称（Model）</label>
+                        <div class="stsc-settings-row" style="margin:0;">
+                            <input id="stsc_model" type="text" class="text_pole" placeholder="例如：deepseek-chat / gemini-2.5-flash" style="flex:1;min-width:120px;" />
+                            <button id="stsc_fetch_models" type="button" class="menu_button" style="width:auto;">拉取模型</button>
+                            <button id="stsc_toggle_models" type="button" class="menu_button" style="width:auto;display:none;">选模型</button>
+                        </div>
+                        <div id="stsc_model_picker" class="stsc-model-picker" style="display:none;">
+                            <div class="stsc-model-picker-head">
+                                <input id="stsc_model_filter" type="text" class="stsc-model-filter" placeholder="输入关键词筛选（如 flash / deepseek / mini）..." />
+                                <button id="stsc_close_picker" type="button" class="stsc-model-close">收起</button>
+                            </div>
+                            <div id="stsc_model_list" class="stsc-model-list"></div>
+                        </div>
+                    </div>
+                    <div class="stsc-settings-row">
+                        <div class="stsc-settings-field" style="flex:1;min-width:110px;">
+                            <label for="stsc_temperature">温度（Temperature）</label>
+                            <input id="stsc_temperature" type="number" step="0.05" min="0" max="1" class="text_pole" />
+                        </div>
+                        <div class="stsc-settings-field" style="flex:1;min-width:110px;">
+                            <label for="stsc_max_tokens">最大输出 Token</label>
+                            <input id="stsc_max_tokens" type="number" step="100" min="400" max="8192" class="text_pole" />
+                        </div>
+                    </div>
+                </div>
+
+                <div id="stsc_profile_api_block" style="display:none;">
+                    <div class="stsc-settings-field">
+                        <label for="stsc_profile_id">选择酒馆连接配置（Connection Profile）</label>
+                        <div class="stsc-settings-row" style="margin:0;">
+                            <select id="stsc_profile_id" class="text_pole" style="flex:1;"></select>
+                            <button id="stsc_refresh_profiles" type="button" class="menu_button" style="width:auto;">刷新</button>
+                        </div>
+                        <div class="stsc-settings-hint">先在酒馆「Connection Manager」新建一个平价副模型配置，再在这里选中即可通过酒馆后端代理转发。</div>
+                    </div>
+                </div>
+
+                <div class="stsc-settings-row">
+                    <button id="stsc_test_api" type="button" class="menu_button" style="width:auto;">测试副 API 连接</button>
+                </div>
+                <div id="stsc_test_result" class="stsc-test-result"></div>
+            </div>
+
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">小悬浮窗设置</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_window_width">小悬浮窗最大宽度（px，手机端自动适配屏幕宽度）</label>
+                    <input id="stsc_window_width" type="number" min="320" max="640" step="10" class="text_pole" />
+                </div>
+                <label class="checkbox_label" for="stsc_show_badge">
+                    <input id="stsc_show_badge" type="checkbox" />
+                    <span>在 🍠 悬浮球上显示待办日程/出场人数角标</span>
+                </label>
+                <div class="stsc-settings-row">
+                    <button id="stsc_btn_open_window" type="button" class="menu_button" style="width:auto;">打开小悬浮窗</button>
+                    <button id="stsc_btn_reset_fab" type="button" class="menu_button" style="width:auto;">重置悬浮球位置</button>
+                </div>
+                <div class="stsc-settings-hint">提示：按住 🍠 悬浮球可自由拖动到屏幕任意位置，轻点即可打开/关闭小悬浮窗。</div>
+            </div>
+
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">扫描与过滤规则（适配各类第三方角色卡）</div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_context_turns">传给副 API 的前文衔接条数（用于跨轮邀约判定）</label>
+                    <input id="stsc_context_turns" type="number" min="1" max="4" step="1" class="text_pole" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_lore_exclude">世界书排除正则（匹配备注名，过滤非人物规则条目）</label>
+                    <input id="stsc_lore_exclude" type="text" class="text_pole" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_lore_include">世界书仅包含正则（可选，留空表示扫描全部）</label>
+                    <input id="stsc_lore_include" type="text" class="text_pole" placeholder="留空默认扫描全部世界书条目" />
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_spoiler_patterns">防剧透折叠正则（命中的隐藏设定段默认折叠）</label>
+                    <textarea id="stsc_spoiler_patterns" rows="2" class="text_pole"></textarea>
+                </div>
+                <div class="stsc-settings-field">
+                    <label for="stsc_strip_tags">正文清洗正则（内存中剔除思考块、状态栏、样式标签）</label>
+                    <textarea id="stsc_strip_tags" rows="2" class="text_pole"></textarea>
+                </div>
+            </div>
+
+            <div class="stsc-settings-group">
+                <div class="stsc-settings-subtitle">可选：将临近日程反注给主模型（默认关闭）</div>
+                <label class="checkbox_label" for="stsc_inject_main">
+                    <input id="stsc_inject_main" type="checkbox" />
+                    <span>发消息前把未完成 User 日程精简注入主模型（防 AI 忘事）</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_inject_depth">注入深度（Depth，仅开启上方开关后生效）</label>
+                    <input id="stsc_inject_depth" type="number" min="0" max="10" step="1" class="text_pole" />
+                </div>
+                <div class="stsc-settings-hint">默认关闭时，插件完全不向主 API 注入任何字符（0 主模型 Token 消耗）。</div>
+            </div>
+
+            <div class="stsc-settings-row">
+                <button id="stsc_btn_reanalyze" type="button" class="menu_button" style="width:auto;">立即分析本楼</button>
+                <button id="stsc_btn_refresh_lore" type="button" class="menu_button" style="width:auto;">刷新世界书索引</button>
+                <button id="stsc_btn_clear_chat" type="button" class="menu_button" style="width:auto;">清空本聊天快照</button>
+            </div>
+        </div>
+    </div>
+</div>
+`;
+
 async function mountSettingsPanel() {
     const container =
         document.getElementById('extensions_settings2') ||
         document.getElementById('extensions_settings');
     if (!container) return;
 
-    const htmlUrl = new URL('./settings.html', import.meta.url).href;
-    const html = await fetch(htmlUrl).then((r) => r.text());
+    // Remove any stale mounted instance and mount inline template directly (immune to settings.html HTTP cache)
+    container.querySelector('.stsc-settings')?.remove();
     const wrapper = document.createElement('div');
-    wrapper.innerHTML = html;
+    wrapper.innerHTML = SETTINGS_PANEL_HTML.trim();
     container.appendChild(wrapper.firstElementChild);
 
     syncSettingsControlsFromState();
@@ -711,19 +871,17 @@ async function mountSettingsPanel() {
         try {
             const models = await fetchCustomModels(s.customApi);
             s.customApi.cachedModels = models.slice(0, 500);
-            if (!s.customApi.model && models.length) {
-                s.customApi.model = models[0];
-            }
             persistSettings();
             if (filterEl) filterEl.value = '';
             syncSettingsControlsFromState();
             if (pickerEl && models.length) {
-                pickerEl.style.display = '';
+                pickerEl.style.display = 'block';
+                pickerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
             showTestMsg(
                 true,
                 models.length
-                    ? `拉取成功，共 ${models.length} 个模型！已在下方直接展开列表，可搜索并点击选择`
+                    ? `拉取成功，共 ${models.length} 个模型！请直接在下方列表搜索并点击选择`
                     : '接口返回成功，但模型列表为空，请手动输入模型名',
             );
         } catch (err) {
@@ -807,6 +965,13 @@ function createUiInstance() {
             persistSettings();
         },
         onOpenSettings() {
+            const s = getSettings();
+            ui.openApiConfigModal({
+                settings: s,
+                profiles: getConnectionProfiles(getContextSafe()),
+            });
+        },
+        onOpenFullSettings() {
             const extBtn = document.getElementById('extensions-settings-button');
             const extToggle = extBtn?.querySelector('.drawer-toggle') || extBtn;
             const extIcon = extBtn?.querySelector('.drawer-icon') || extBtn;
@@ -825,6 +990,40 @@ function createUiInstance() {
                     block: 'start',
                 });
             }, 150);
+        },
+        async onFetchModelsFromModal(customApiPatch) {
+            const s = getSettings();
+            s.customApi.baseUrl = customApiPatch.baseUrl;
+            s.customApi.apiKey = customApiPatch.apiKey;
+            persistSettings();
+            const models = await fetchCustomModels(s.customApi);
+            s.customApi.cachedModels = models.slice(0, 500);
+            persistSettings();
+            syncSettingsControlsFromState();
+            return s.customApi.cachedModels;
+        },
+        async onTestApiFromModal(apiConfig) {
+            const s = getSettings();
+            s.apiMode = apiConfig.apiMode;
+            s.profileId = apiConfig.profileId;
+            s.customApi.baseUrl = apiConfig.baseUrl;
+            s.customApi.apiKey = apiConfig.apiKey;
+            s.customApi.model = apiConfig.model;
+            persistSettings();
+            syncSettingsControlsFromState();
+            return await testSecondaryApiConnection(getContextSafe(), s);
+        },
+        onSaveApiConfig(apiConfig) {
+            const s = getSettings();
+            s.apiMode = apiConfig.apiMode;
+            s.profileId = apiConfig.profileId;
+            s.customApi.baseUrl = apiConfig.baseUrl;
+            s.customApi.apiKey = apiConfig.apiKey;
+            s.customApi.model = apiConfig.model;
+            persistSettings();
+            syncSettingsControlsFromState();
+            ui.applySettings(s);
+            ui.showToast('副 API 配置已保存');
         },
         async onReanalyze() {
             const context = getContextSafe();
