@@ -1,7 +1,7 @@
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v2.0.0)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v2.1.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -10,8 +10,20 @@
                 <div class="stsc-settings-subtitle">基础开关（完全零侵入正文）</div>
                 <label class="checkbox_label" for="stsc_enabled">
                     <input id="stsc_enabled" type="checkbox" />
-                    <span>启用插件与 🍠 悬浮球</span>
+                    <span>显示 🍠 悬浮球并启用插件</span>
                 </label>
+                <label class="checkbox_label" for="stsc_active_run">
+                    <input id="stsc_active_run" type="checkbox" />
+                    <span>总开关：自动运行扫描与副 API（关闭时保留悬浮球但完全静默，悬浮窗顶部可一键切换）</span>
+                </label>
+                <label class="checkbox_label" for="stsc_skip_failed">
+                    <input id="stsc_skip_failed" type="checkbox" />
+                    <span>正文输出失败 / 中断 / 报错 / 无有效内容时，自动跳过扫描与副 API 调用</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_min_valid_chars">有效正文最短字数门槛（剥离思考块/状态栏后低于此字数视为输出失败，0 为不限）</label>
+                    <input id="stsc_min_valid_chars" type="number" min="0" max="500" step="1" class="text_pole" />
+                </div>
                 <label class="checkbox_label" for="stsc_auto_local_scan">
                     <input id="stsc_auto_local_scan" type="checkbox" />
                     <span>正文输出后自动本地扫描世界书（零延迟、零消耗）</span>

@@ -51,6 +51,7 @@ export class CompanionUI {
         this.settings = null;
         this.ignoredIds = [];
         this.userName = '';
+        this.charScopeKey = '__global__';
 
         this.toastTimer = null;
         this.onResizeBound = () => {
@@ -102,6 +103,15 @@ export class CompanionUI {
                         </button>
                     </div>
                 </div>
+                <div class="stsc-switch-bar" data-role="switch-bar">
+                    <button type="button" class="stsc-switch-chip is-on" data-action="toggle-global-pause" data-role="global-switch">
+                        <span class="stsc-switch-dot"></span>
+                        <span>自动运行：开</span>
+                    </button>
+                    <button type="button" class="stsc-switch-chip is-on" data-action="toggle-char-pause" data-role="char-switch">
+                        <span>本卡：开</span>
+                    </button>
+                </div>
                 <div class="stsc-tabs">
                     <button type="button" class="stsc-tab-btn is-active" data-tab="characters">
                         <span>人物速查</span>
@@ -132,6 +142,8 @@ export class CompanionUI {
         const fab = root.querySelector('.stsc-fab');
         this.bindFab(fab);
         this.bindWindowEvents();
+        this.updateSwitchBar();
+        this.updateFabIndicators();
     }
 
     positionFab() {
@@ -301,6 +313,12 @@ export class CompanionUI {
             switch (action) {
                 case 'close-window':
                     this.setOpen(false);
+                    break;
+                case 'toggle-global-pause':
+                    this.cb.onToggleGlobalPause?.();
+                    break;
+                case 'toggle-char-pause':
+                    this.cb.onToggleCharPause?.();
                     break;
                 case 'reanalyze':
                     this.cb.onReanalyze?.();
@@ -484,21 +502,68 @@ export class CompanionUI {
         this.root.style.setProperty('--stsc-win-width', `${settings.windowWidth || 410}px`);
         this.positionFab();
         if (this.isOpen) this.positionWindow();
+        this.updateSwitchBar();
         this.updateFabIndicators();
         if (this.isOpen) this.render();
     }
 
-    setData({ snapshot, loreIndex, ignoredIds, userName = '', markUnread = false }) {
+    setData({
+        snapshot,
+        loreIndex,
+        ignoredIds,
+        userName = '',
+        charScopeKey = '',
+        markUnread = false,
+    }) {
         this.snapshot = snapshot;
         this.loreIndex = loreIndex;
         this.ignoredIds = ignoredIds || [];
         if (userName) this.userName = userName;
+        if (charScopeKey) this.charScopeKey = charScopeKey;
         if (markUnread && !this.isOpen) {
             this.hasUnread = true;
         }
+        this.updateSwitchBar();
         this.updateFabIndicators();
         if (this.isOpen) {
             this.render();
+        }
+    }
+
+    isEffectivelyPaused() {
+        if (!this.settings) return false;
+        if (this.settings.paused) return true;
+        if (this.charScopeKey && this.settings.disabledChars?.[this.charScopeKey]) return true;
+        return false;
+    }
+
+    updateSwitchBar() {
+        if (!this.root) return;
+        const globalBtn = this.root.querySelector('[data-role="global-switch"]');
+        const charBtn = this.root.querySelector('[data-role="char-switch"]');
+        const isGlobalPaused = Boolean(this.settings?.paused);
+        const isCharDisabled = Boolean(
+            this.charScopeKey && this.settings?.disabledChars?.[this.charScopeKey],
+        );
+
+        if (globalBtn) {
+            globalBtn.classList.toggle('is-on', !isGlobalPaused);
+            globalBtn.classList.toggle('is-off', isGlobalPaused);
+            globalBtn.innerHTML = isGlobalPaused
+                ? '<span class="stsc-switch-dot"></span><span>总开关：已暂停</span>'
+                : '<span class="stsc-switch-dot"></span><span>总开关：运行中</span>';
+            globalBtn.title = isGlobalPaused
+                ? '点击恢复全局自动扫描与副API调用'
+                : '点击暂停全局自动扫描与副API调用';
+        }
+
+        if (charBtn) {
+            charBtn.classList.toggle('is-on', !isCharDisabled);
+            charBtn.classList.toggle('is-off', isCharDisabled);
+            charBtn.textContent = isCharDisabled ? '本卡：已关闭' : '本卡：已开启';
+            charBtn.title = isCharDisabled
+                ? '点击为当前角色卡重新开启自动运行'
+                : '点击仅关闭当前角色卡的自动扫描与副API调用（不影响其他卡）';
         }
     }
 
@@ -532,6 +597,7 @@ export class CompanionUI {
 
         fab.classList.toggle('is-analyzing', this.isAnalyzing);
         fab.classList.toggle('has-unread', this.hasUnread);
+        fab.classList.toggle('is-paused', this.isEffectivelyPaused());
 
         const activeSchCount = this.getActiveScheduleCount();
         const presentCount = this.getPresentCharCount();
@@ -600,6 +666,7 @@ export class CompanionUI {
             btn.classList.toggle('is-active', btn.dataset.tab === this.activeTab);
         }
 
+        this.updateSwitchBar();
         this.renderBanner();
         this.renderToolbar();
         this.renderBody();

@@ -4,7 +4,7 @@ import {
     SCHEDULE_STATUS,
     mergeSettings,
 } from './src/constants.js';
-import { cleanMessageText } from './src/utils.js';
+import { cleanMessageText, validateStoryMessageForScan } from './src/utils.js';
 import {
     ensureChatStore,
     getActiveSnapshot,
@@ -48,6 +48,8 @@ let ui = null;
 let runToken = 0;
 let activeAbortController = null;
 let initialized = false;
+let generationAborted = false;
+let generationAbortedAt = 0;
 
 function getContextSafe() {
     return window?.SillyTavern?.getContext?.() || null;
@@ -82,6 +84,23 @@ function getIgnoredIdsForCurrentChar(context, settings) {
     return Array.isArray(list) ? list : [];
 }
 
+/**
+ * Determine whether automatic scanning & secondary API execution is currently active
+ * (respects plugin enabled flag, global pause switch, and per-character switch).
+ * @param {object} context
+ * @param {object} settings
+ * @returns {{ active: boolean, reason: string }}
+ */
+function isAutoRunActive(context, settings) {
+    if (!settings?.enabled) return { active: false, reason: '插件已禁用' };
+    if (settings.paused) return { active: false, reason: '全局已暂停' };
+    const scope = getCharScopeKey(context);
+    if (scope && settings.disabledChars?.[scope]) {
+        return { active: false, reason: '本卡已关闭' };
+    }
+    return { active: true, reason: '' };
+}
+
 function abortInFlightAnalysis() {
     runToken++;
     if (activeAbortController) {
@@ -100,8 +119,9 @@ function abortInFlightAnalysis() {
 function syncMainPromptInjection(context, snapshot) {
     if (!context || typeof context.setExtensionPrompt !== 'function') return;
     const settings = getSettings();
+    const runState = isAutoRunActive(context, settings);
 
-    if (!settings.enabled || !settings.injectScheduleToMain) {
+    if (!runState.active || !settings.injectScheduleToMain) {
         context.setExtensionPrompt(EXTENSION_PROMPT_KEY, '', 1, 0, false, 0);
         return;
     }
@@ -138,6 +158,7 @@ function refreshUiFromState(markUnread = false) {
         loreIndex,
         ignoredIds,
         userName: context.name1 || '',
+        charScopeKey: getCharScopeKey(context),
         markUnread,
     });
     syncMainPromptInjection(context, snapshot);
@@ -214,9 +235,32 @@ async function analyzeFloor(targetIndex, swipeId, { forceApi = false } = {}) {
     const settings = getSettings();
     if (!context || !settings.enabled) return;
 
+    const runState = isAutoRunActive(context, settings);
+    if (!forceApi && !runState.active) {
+        ui?.setStatus('idle', runState.reason, null);
+        return;
+    }
+
     const chat = Array.isArray(context.chat) ? context.chat : [];
     if (targetIndex < 0 || targetIndex >= chat.length) {
         ui?.setStatus('idle', '暂无对话', null);
+        return;
+    }
+
+    const targetMsg = chat[targetIndex];
+    const msgCheck = validateStoryMessageForScan(targetMsg, {
+        stripTagsRegex: settings.stripTagsRegex,
+        minChars: settings.minValidOutputChars ?? 15,
+    });
+
+    if (!forceApi && settings.skipFailedOutput !== false && !msgCheck.valid) {
+        // Main output failed / empty / error / truncated: DO NOT scan, DO NOT call secondary API, DO NOT overwrite snapshots!
+        ui?.setStatus('idle', `已跳过：${msgCheck.shortReason}`, null);
+        return;
+    }
+    if (forceApi && msgCheck.effectiveLength === 0) {
+        ui?.showToast(`本楼无有效正文（${msgCheck.shortReason}），已跳过分析`);
+        ui?.setStatus('idle', `已跳过：${msgCheck.shortReason}`, null);
         return;
     }
 
@@ -559,8 +603,22 @@ function findLatestAnalyzableFloor(context) {
    SillyTavern Lifecycle Event Handlers
    ========================================================================== */
 
+function onGenerationStarted() {
+    generationAborted = false;
+    generationAbortedAt = 0;
+}
+
+function onGenerationStopped() {
+    generationAborted = true;
+    generationAbortedAt = Date.now();
+    abortInFlightAnalysis();
+}
+
 async function onChatChanged() {
     abortInFlightAnalysis();
+    generationAborted = false;
+    generationAbortedAt = 0;
+
     const context = getContextSafe();
     const settings = getSettings();
     if (!context) return;
@@ -568,10 +626,29 @@ async function onChatChanged() {
     await rebuildLoreIndex();
     const tip = findLatestAnalyzableFloor(context);
     const existingSnap = tip.msgIndex >= 0 ? getExactSnapshot(context, tip.msgIndex, tip.swipeId) : null;
+    const runState = isAutoRunActive(context, settings);
 
-    if (!existingSnap && tip.msgIndex >= 0 && settings.enabled && settings.autoLocalScan) {
-        await performLocalScan(context, tip.msgIndex, tip.swipeId, { markUnread: false });
-        ui?.setStatus('idle', `本地扫描 #${tip.msgIndex + 1}楼`, null);
+    if (!runState.active) {
+        refreshUiFromState(false);
+        ui?.setStatus('idle', runState.reason, null);
+        return;
+    }
+
+    if (!existingSnap && tip.msgIndex >= 0 && settings.autoLocalScan) {
+        const msgCheck =
+            settings.skipFailedOutput !== false
+                ? validateStoryMessageForScan(tip.message, {
+                      stripTagsRegex: settings.stripTagsRegex,
+                      minChars: settings.minValidOutputChars ?? 15,
+                  })
+                : { valid: true };
+        if (msgCheck.valid) {
+            await performLocalScan(context, tip.msgIndex, tip.swipeId, { markUnread: false });
+            ui?.setStatus('idle', `本地扫描 #${tip.msgIndex + 1}楼`, null);
+        } else {
+            refreshUiFromState(false);
+            ui?.setStatus('idle', `已跳过：${msgCheck.shortReason}`, null);
+        }
     } else {
         refreshUiFromState(false);
         if (existingSnap?.analyzedAt) {
@@ -588,6 +665,19 @@ async function onMessageReceived(messageId) {
     const context = getContextSafe();
     const settings = getSettings();
     if (!context || !settings.enabled) return;
+
+    const runState = isAutoRunActive(context, settings);
+    if (!runState.active) {
+        ui?.setStatus('idle', runState.reason, null);
+        return;
+    }
+
+    if (settings.skipFailedOutput !== false && generationAborted && Date.now() - generationAbortedAt < 15000) {
+        generationAborted = false;
+        generationAbortedAt = 0;
+        ui?.setStatus('idle', '已跳过：生成已中止', null);
+        return;
+    }
 
     const chat = Array.isArray(context.chat) ? context.chat : [];
     const targetIndex =
@@ -616,16 +706,34 @@ async function onMessageSwiped(messageId) {
 
     const swipeId = Number.isInteger(msg.swipe_id) ? msg.swipe_id : 0;
     const cached = getExactSnapshot(context, targetIndex, swipeId);
+    const runState = isAutoRunActive(context, settings);
 
-    if (cached && (cached.analyzedAt || !settings.autoAnalyze)) {
+    if (cached && (cached.analyzedAt || !settings.autoAnalyze || !runState.active)) {
         // Instant zero-cost timeline restore for previously analyzed swipe!
         abortInFlightAnalysis();
         refreshUiFromState(false);
         ui?.setStatus(
             cached.analyzedAt ? 'ok' : 'idle',
-            `已切换至 #${targetIndex + 1}楼 (分支${swipeId + 1})`,
+            runState.active
+                ? `已切换至 #${targetIndex + 1}楼 (分支${swipeId + 1})`
+                : runState.reason,
             null,
         );
+        return;
+    }
+
+    if (!runState.active) {
+        abortInFlightAnalysis();
+        refreshUiFromState(false);
+        ui?.setStatus('idle', runState.reason, null);
+        return;
+    }
+
+    if (settings.skipFailedOutput !== false && generationAborted && Date.now() - generationAbortedAt < 15000) {
+        generationAborted = false;
+        generationAbortedAt = 0;
+        refreshUiFromState(false);
+        ui?.setStatus('idle', '已跳过：生成已中止', null);
         return;
     }
 
@@ -638,10 +746,15 @@ async function onMessageDeleted() {
     if (!context) return;
     await pruneOrphanedSnapshots(context);
     refreshUiFromState(false);
+    const runState = isAutoRunActive(context, getSettings());
     const snap = getActiveSnapshot(context);
     ui?.setStatus(
         'idle',
-        snap.msgIndex >= 0 ? `已回溯至 #${snap.msgIndex + 1}楼` : '就绪',
+        !runState.active
+            ? runState.reason
+            : snap.msgIndex >= 0
+              ? `已回溯至 #${snap.msgIndex + 1}楼`
+              : '就绪',
         null,
     );
 }
@@ -649,11 +762,23 @@ async function onMessageDeleted() {
 async function onMessageEdited(messageId) {
     const context = getContextSafe();
     const settings = getSettings();
-    if (!context || !settings.enabled || !settings.autoLocalScan) return;
+    const runState = isAutoRunActive(context, settings);
+    if (!context || !runState.active || !settings.autoLocalScan) return;
 
     const tip = getChatTip(context);
     const targetIndex = Number.isInteger(messageId) ? messageId : tip.msgIndex;
     if (targetIndex !== tip.msgIndex) return;
+
+    if (settings.skipFailedOutput !== false) {
+        const msgCheck = validateStoryMessageForScan(tip.message, {
+            stripTagsRegex: settings.stripTagsRegex,
+            minChars: settings.minValidOutputChars ?? 15,
+        });
+        if (!msgCheck.valid) {
+            ui?.setStatus('idle', `已跳过：${msgCheck.shortReason}`, null);
+            return;
+        }
+    }
 
     await performLocalScan(context, tip.msgIndex, tip.swipeId, { markUnread: false });
     ui?.setStatus('idle', `正文已编辑 · 可点刷新重析`, null);
@@ -738,6 +863,9 @@ function syncSettingsControlsFromState() {
     };
 
     setChecked('stsc_enabled', s.enabled);
+    setChecked('stsc_active_run', !s.paused);
+    setChecked('stsc_skip_failed', s.skipFailedOutput !== false);
+    setValue('stsc_min_valid_chars', s.minValidOutputChars ?? 15);
     setChecked('stsc_auto_local_scan', s.autoLocalScan);
     setChecked('stsc_auto_analyze', s.autoAnalyze);
     setChecked('stsc_allow_auto_npc', s.allowAutoCreateNpc);
@@ -779,7 +907,7 @@ const SETTINGS_PANEL_HTML = `
 <div class="stsc-settings">
     <div class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-            <b>🍠 番薯小助手 · 日程与人物手账 (v2.0.0)</b>
+            <b>🍠 番薯小助手 · 日程与人物手账 (v2.1.0)</b>
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
@@ -787,8 +915,20 @@ const SETTINGS_PANEL_HTML = `
                 <div class="stsc-settings-subtitle">基础开关（完全零侵入正文）</div>
                 <label class="checkbox_label" for="stsc_enabled">
                     <input id="stsc_enabled" type="checkbox" />
-                    <span>启用插件与 🍠 悬浮球</span>
+                    <span>显示 🍠 悬浮球并启用插件</span>
                 </label>
+                <label class="checkbox_label" for="stsc_active_run">
+                    <input id="stsc_active_run" type="checkbox" />
+                    <span>总开关：自动运行扫描与副 API（关闭时保留悬浮球但完全静默，悬浮窗顶部可一键切换）</span>
+                </label>
+                <label class="checkbox_label" for="stsc_skip_failed">
+                    <input id="stsc_skip_failed" type="checkbox" />
+                    <span>正文输出失败 / 中断 / 报错 / 无有效内容时，自动跳过扫描与副 API 调用</span>
+                </label>
+                <div class="stsc-settings-field">
+                    <label for="stsc_min_valid_chars">有效正文最短字数门槛（剥离思考块/状态栏后低于此字数视为输出失败，0 为不限）</label>
+                    <input id="stsc_min_valid_chars" type="number" min="0" max="500" step="1" class="text_pole" />
+                </div>
                 <label class="checkbox_label" for="stsc_auto_local_scan">
                     <input id="stsc_auto_local_scan" type="checkbox" />
                     <span>正文输出后自动本地扫描世界书（零延迟、零消耗）</span>
@@ -983,8 +1123,24 @@ async function mountSettingsPanel() {
     };
 
     bindCheckbox('stsc_enabled', 'enabled', (s) => {
+        if (!s.enabled) abortInFlightAnalysis();
         ui?.applySettings(s);
         syncMainPromptInjection(getContextSafe(), getActiveSnapshot(getContextSafe()));
+    });
+    document.getElementById('stsc_active_run')?.addEventListener('change', (e) => {
+        const s = getSettings();
+        s.paused = !e.target.checked;
+        if (s.paused) abortInFlightAnalysis();
+        persistSettings();
+        ui?.applySettings(s);
+        refreshUiFromState(false);
+        const runState = isAutoRunActive(getContextSafe(), s);
+        ui?.setStatus('idle', runState.active ? '就绪' : runState.reason, null);
+    });
+    bindCheckbox('stsc_skip_failed', 'skipFailedOutput');
+    bindInput('stsc_min_valid_chars', (s, v) => {
+        const n = parseInt(v, 10);
+        if (!Number.isNaN(n)) s.minValidOutputChars = Math.max(0, Math.min(500, n));
     });
     bindCheckbox('stsc_auto_local_scan', 'autoLocalScan');
     bindCheckbox('stsc_auto_analyze', 'autoAnalyze');
@@ -1224,6 +1380,46 @@ function createUiInstance() {
             s.fabXPercent = xPct;
             s.fabYPercent = yPct;
             persistSettings();
+        },
+        onToggleGlobalPause() {
+            const context = getContextSafe();
+            const s = getSettings();
+            s.paused = !s.paused;
+            if (s.paused) abortInFlightAnalysis();
+            persistSettings();
+            syncSettingsControlsFromState();
+            ui.applySettings(s);
+            refreshUiFromState(false);
+            const runState = isAutoRunActive(context, s);
+            ui.setStatus('idle', runState.active ? '已恢复运行' : runState.reason, null);
+            ui.showToast(
+                s.paused
+                    ? '总开关已暂停：后续不会扫描正文或调用副 API'
+                    : '总开关已开启：恢复自动扫描与记录',
+            );
+        },
+        onToggleCharPause() {
+            const context = getContextSafe();
+            const s = getSettings();
+            const scope = getCharScopeKey(context);
+            s.disabledChars = s.disabledChars && typeof s.disabledChars === 'object' ? s.disabledChars : {};
+            const nowDisabled = !s.disabledChars[scope];
+            if (nowDisabled) {
+                s.disabledChars[scope] = true;
+                abortInFlightAnalysis();
+            } else {
+                delete s.disabledChars[scope];
+            }
+            persistSettings();
+            ui.applySettings(s);
+            refreshUiFromState(false);
+            const runState = isAutoRunActive(context, s);
+            ui.setStatus('idle', runState.active ? '本卡已开启' : runState.reason, null);
+            ui.showToast(
+                nowDisabled
+                    ? '已关闭本角色卡的自动扫描与副 API 调用'
+                    : '已为本角色卡重新开启自动运行',
+            );
         },
         onOpenSettings() {
             const s = getSettings();
@@ -1474,6 +1670,12 @@ async function initExtension() {
     // Bind native SillyTavern events (purely read-only, zero message DOM mutation)
     const { eventSource, event_types } = context;
     if (eventSource && event_types) {
+        if (event_types.GENERATION_STARTED) {
+            eventSource.on(event_types.GENERATION_STARTED, onGenerationStarted);
+        }
+        if (event_types.GENERATION_STOPPED) {
+            eventSource.on(event_types.GENERATION_STOPPED, onGenerationStopped);
+        }
         if (event_types.CHAT_CHANGED) eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
         if (event_types.MESSAGE_RECEIVED) {
             eventSource.on(event_types.MESSAGE_RECEIVED, onMessageReceived);

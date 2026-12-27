@@ -59,8 +59,12 @@ export const DEFAULT_LORE_EXCLUDE_FILTER =
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
+    paused: false,
+    disabledChars: {},
     autoAnalyze: true,
     autoLocalScan: true,
+    skipFailedOutput: true,
+    minValidOutputChars: 15,
 
     // Secondary API mode: 'custom' (OpenAI-compatible endpoint) | 'profile' (ST Connection Manager)
     apiMode: 'custom',
@@ -120,6 +124,11 @@ export function mergeSettings(saved) {
         ignoredLoreByChar: {
             ...(src.ignoredLoreByChar && typeof src.ignoredLoreByChar === 'object'
                 ? src.ignoredLoreByChar
+                : {}),
+        },
+        disabledChars: {
+            ...(src.disabledChars && typeof src.disabledChars === 'object'
+                ? src.disabledChars
                 : {}),
         },
     };

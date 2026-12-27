@@ -106,6 +106,136 @@ export function cleanMessageText(rawText, customStripPattern = '') {
     return text;
 }
 
+const PLACEHOLDER_ONLY_RE =
+    /^(?:\.{2,}|…+|—+|-+|_+|\*+|\[(?:empty|none|null|error)\]|（空）|\(空\)|null|undefined|nan)$/i;
+
+const ERROR_PREFIX_RE =
+    /^(?:(?:api\s*)?error\s*[:：]|request\s*failed|fetch\s*failed|network\s*error|timeout\b|timed\s*out\b|bad\s*gateway|service\s*unavailable|internal\s*server\s*error|gateway\s*timeout|rate\s*limit|too\s*many\s*requests|quota\s*exceeded|invalid\s*api\s*key|unauthorized\b|forbidden\b|empty\s*response|no\s*response|generation\s*failed|blocked\s*by|content\s*filter|prohibited_content|HTTP\s*(?:Error\s*)?[45]\d{2}\b|[45]\d{2}\s+(?:Bad\s+Gateway|Gateway\s+Time-?out|Service\s+Unavailable|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Unauthorized|Forbidden|Not\s+Found)\b|请求失败|生成失败|输出失败|接口报错|接口错误|接口异常|网络错误|网络连接失败|连接超时|请求超时|服务器错误|服务器繁忙|额度不足|余额不足|无有效响应|空回复|内容被拦截|触发安全过滤|模型返回为空|API\s*(?:错误|报错|异常|超时|返回为空))/i;
+
+const ERROR_BODY_RE =
+    /(?:Failed to fetch|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_CONNECTION|socket hang up|PROHIBITED_CONTENT|NO_CANDIDATES|Chat completion error|Proxy error|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|429 Too Many Requests)/i;
+
+/**
+ * Validate whether an AI story message represents a genuinely completed output suitable
+ * for scanning and Secondary API calls.
+ * Detects:
+ *  1) Empty / missing / system / error-flagged messages
+ *  2) Placeholder-only messages ("...", "…", etc.)
+ *  3) Unclosed <think>/<thinking> blocks (mid-reasoning disconnect with no actual story prose)
+ *  4) Raw API / proxy / network error JSON or error banners printed into chat
+ *  5) Effective prose length below `minChars` after stripping thinking/HTML/status-bar blocks
+ *
+ * @param {object} msg
+ * @param {{ stripTagsRegex?: string, minChars?: number }} [opts]
+ * @returns {{ valid: boolean, shortReason: string, reason: string, cleanedText: string, effectiveLength: number }}
+ */
+export function validateStoryMessageForScan(msg, { stripTagsRegex = '', minChars = 15 } = {}) {
+    if (!msg || typeof msg !== 'object') {
+        return { valid: false, shortReason: '无消息', reason: '消息对象不存在', cleanedText: '', effectiveLength: 0 };
+    }
+    if (msg.is_system) {
+        return { valid: false, shortReason: '系统消息', reason: '系统提示消息不参与扫描', cleanedText: '', effectiveLength: 0 };
+    }
+    if (msg.extra?.error || msg.extra?.api === 'error' || msg.extra?.isSmallSys) {
+        return { valid: false, shortReason: '生成报错', reason: '消息带有错误或系统标记', cleanedText: '', effectiveLength: 0 };
+    }
+
+    const raw = String(msg.mes || '').trim();
+    if (!raw) {
+        return { valid: false, shortReason: '空回复', reason: '正文为空（输出失败）', cleanedText: '', effectiveLength: 0 };
+    }
+    if (PLACEHOLDER_ONLY_RE.test(raw)) {
+        return { valid: false, shortReason: '空占位符', reason: '正文仅包含占位符', cleanedText: '', effectiveLength: 0 };
+    }
+
+    // Handle unclosed <think>/<thinking> tags (e.g. main model disconnected mid-thought)
+    let rawForClean = raw;
+    let hadUnclosedThink = false;
+    if (/<(?:think|thinking)\b[^>]*>/i.test(rawForClean) && !/<\/(?:think|thinking)>/i.test(rawForClean)) {
+        hadUnclosedThink = true;
+        rawForClean = rawForClean.replace(/<(?:think|thinking)\b[^>]*>[\s\S]*$/i, '').trim();
+    }
+
+    // Check raw JSON error payload returned directly as message text
+    if (raw.startsWith('{') && raw.endsWith('}') && raw.length < 1500) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (
+                parsed &&
+                typeof parsed === 'object' &&
+                ('error' in parsed || 'statusCode' in parsed || ('code' in parsed && 'message' in parsed))
+            ) {
+                return {
+                    valid: false,
+                    shortReason: '接口报错',
+                    reason: '正文为接口错误 JSON',
+                    cleanedText: '',
+                    effectiveLength: 0,
+                };
+            }
+        } catch {
+            // not valid JSON
+        }
+    }
+
+    const cleanedText = cleanMessageText(rawForClean, stripTagsRegex);
+    if (!cleanedText) {
+        return {
+            valid: false,
+            shortReason: hadUnclosedThink ? '思考中断' : '无有效正文',
+            reason: hadUnclosedThink
+                ? '思考块未闭合且无正文内容（主模型中途断流）'
+                : '剥离思考块/状态栏标签后无有效正文',
+            cleanedText: '',
+            effectiveLength: 0,
+        };
+    }
+
+    if (PLACEHOLDER_ONLY_RE.test(cleanedText)) {
+        return {
+            valid: false,
+            shortReason: '空占位符',
+            reason: '清洗后仅剩占位符',
+            cleanedText,
+            effectiveLength: 0,
+        };
+    }
+
+    // Detect proxy/API error text printed into message (guard length < 500 to never false-positive on story prose)
+    if (cleanedText.length < 500) {
+        if (ERROR_PREFIX_RE.test(cleanedText) || (cleanedText.length < 350 && ERROR_BODY_RE.test(cleanedText))) {
+            return {
+                valid: false,
+                shortReason: '输出报错',
+                reason: '检测到主 API 或中转报错文本，已自动跳过',
+                cleanedText,
+                effectiveLength: 0,
+            };
+        }
+    }
+
+    // Count meaningful characters (excluding whitespace and punctuation/symbols)
+    const effectiveLength = cleanedText.replace(/[\s\p{P}\p{S}]/gu, '').length;
+    const threshold = Math.max(0, Number(minChars) || 0);
+    if (threshold > 0 && effectiveLength < threshold) {
+        return {
+            valid: false,
+            shortReason: `正文过短(${effectiveLength}字)`,
+            reason: `有效正文仅 ${effectiveLength} 字（低于阈值 ${threshold} 字），视为输出失败/不完整`,
+            cleanedText,
+            effectiveLength,
+        };
+    }
+
+    return {
+        valid: true,
+        shortReason: '',
+        reason: '',
+        cleanedText,
+        effectiveLength,
+    };
+}
+
 /**
  * Truncate text smartly keeping beginning & end if it exceeds maxChars.
  * @param {string} text
